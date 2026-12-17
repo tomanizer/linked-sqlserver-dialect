@@ -21,4 +21,20 @@ EXEC master.dbo.sp_addlinkedsrvlogin
   @rmtpassword = N'ReadOnly(!)Pass123';
 GO
 
+IF DB_ID(N'HostDb') IS NULL
+BEGIN
+  CREATE DATABASE [HostDb];
+END
+GO
 
+USE [HostDb];
+GO
+
+IF OBJECT_ID(N'dbo.reflection_probe', N'U') IS NULL
+BEGIN
+  CREATE TABLE dbo.reflection_probe (
+    id INT NOT NULL PRIMARY KEY,
+    host_marker INT NOT NULL
+  );
+END
+GO
