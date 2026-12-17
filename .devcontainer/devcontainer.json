@@ -3,6 +3,7 @@
   "dockerComposeFile": ["../docker-compose.yml"],
   "service": "dev",
   "workspaceFolder": "/workspaces/linked-sqlserver-dialect",
+  "postCreateCommand": "python -m pip install -e '.[dev]'",
   "shutdownAction": "stopCompose",
   "customizations": {
     "vscode": {

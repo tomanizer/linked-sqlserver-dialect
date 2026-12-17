@@ -118,6 +118,24 @@ def test_get_view_names_filters_schema():
     assert conn.calls == [(sql, {"schema": "dbo"})]
 
 
+@pytest.mark.parametrize("rows, expected", [
+    ([("CREATE VIEW v AS SELECT 1 AS id",)], "CREATE VIEW v AS SELECT 1 AS id"),
+    ([(None,)], None),
+    ([], None),
+])
+def test_get_view_definition(rows, expected):
+    from tests.conftest import FakeConnection
+
+    d = LinkedMSDialect(linked_server="LS", database="DB", schema="dbo")
+    sql = (
+        "SELECT VIEW_DEFINITION FROM [LS].[DB].[INFORMATION_SCHEMA].[VIEWS] "
+        "WHERE TABLE_NAME = :view_name AND TABLE_SCHEMA = :schema"
+    )
+    conn = FakeConnection(rows_by_sql={sql: rows})
+    assert d.get_view_definition(conn, "v") == expected
+    assert conn.calls == [(sql, {"view_name": "v", "schema": "dbo"})]
+
+
 def test_get_pk_constraint_from_information_schema():
     from tests.conftest import FakeConnection
 
@@ -162,7 +180,9 @@ def test_create_connect_args_pulls_custom_params():
     url = make_url(
         "linked_mssql+pyodbc://user:pass@host/db?linked_server=LS&database=DB&schema=dbo&pk_overrides=dbo.users%3Did&driver=ODBC+Driver+17+for+SQL+Server"
     )
-    d.create_connect_args(url)
+    args = d.create_connect_args(url)
+    local_url = url.set(query={"driver": url.query["driver"]})
+    assert args == LinkedMSDialect_pyodbc().create_connect_args(local_url)
     cfg = d._require_cfg()  # noqa: SLF001
     assert cfg.linked_server == "LS"
     assert cfg.database == "DB"

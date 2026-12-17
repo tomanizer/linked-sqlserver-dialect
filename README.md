@@ -19,7 +19,10 @@ pip install linked-sqlserver-dialect
 For local development from a git checkout:
 
 ```bash
-pip install -e .
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -e '.[dev]'
+python -m pytest -q
 ```
 
 ## Usage
@@ -49,7 +52,9 @@ dialect gets registered.
 Or via `connect_args`:
 
 ```python
-engine = create_engine(/.
+from sqlalchemy import create_engine
+
+engine = create_engine(
     "linked_mssql+pyodbc://user:pass@host/db?driver=ODBC+Driver+17+for+SQL+Server",
     connect_args={"linked_server": "MyLinkedServer", "database": "RemoteDb", "schema": "dbo"},
 )
@@ -57,12 +62,16 @@ engine = create_engine(/.
 
 ## Scope / Limitations (by design)
 
-This first release is intentionally minimal (KISS/YAGNI):
+The dialect supports these linked-server reflection methods.
 
 - Tables: `get_table_names()`
 - Columns: `get_columns()`
-- Views: `get_view_names()`
-- No PK/FK/index reflection yet
+- Views: `get_view_names()` and best-effort `get_view_definition()`
+- Primary keys: best-effort `get_pk_constraint()` and explicit overrides
+
+Linked-server foreign key and index reflection are unsupported. Set `schema`
+when multiple schemas contain tables with the same name. Without a schema
+filter, reflection can combine their columns and primary keys.
 
 ## Primary keys (missing PKs)
 
@@ -110,10 +119,10 @@ docker compose up -d --build
 
 ### Run a real reflection check against the sandbox
 
-From your host (uses published port `14331`):
+From your host, connect on `127.0.0.1:14331`. Both SQL Server ports are bound to IPv4 loopback.
 
 ```bash
-export LINKED_MSSQL_URL='linked_mssql+pyodbc://sa:YourStrong(!)Password1@localhost:14331/master?driver=ODBC+Driver+18+for+SQL+Server&TrustServerCertificate=yes&linked_server=LS_REMOTE&database=RemoteDb&schema=dbo'
+export LINKED_MSSQL_URL='linked_mssql+pyodbc://sa:YourStrong(!)Password1@127.0.0.1:14331/master?driver=ODBC+Driver+18+for+SQL+Server&TrustServerCertificate=yes&linked_server=LS_REMOTE&database=RemoteDb&schema=dbo'
 python scripts/smoke_test.py --table example_table
 ```
 
