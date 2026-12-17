@@ -23,6 +23,21 @@ IF NOT EXISTS (
 )
   THROW 51002, 'Missing remote archive.reflection_probe.archive_marker', 1;
 
+IF EXISTS (
+  SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS
+  WHERE TABLE_SCHEMA = N'dbo' AND TABLE_NAME = N'reflection_probe'
+    AND COLUMN_NAME IN (N'remote_marker', N'archive_marker')
+)
+  THROW 51005, 'Local probe contains a remote marker', 1;
+
+IF EXISTS (
+  SELECT 1 FROM [LS_REMOTE].[RemoteDb].[INFORMATION_SCHEMA].[COLUMNS]
+  WHERE TABLE_NAME = N'reflection_probe'
+    AND ((TABLE_SCHEMA = N'dbo' AND COLUMN_NAME IN (N'host_marker', N'archive_marker'))
+      OR (TABLE_SCHEMA = N'archive' AND COLUMN_NAME IN (N'host_marker', N'remote_marker')))
+)
+  THROW 51006, 'Remote probe contains a marker from another probe', 1;
+
 IF NOT EXISTS (
   SELECT 1 FROM [LS_REMOTE].[RemoteDb].[INFORMATION_SCHEMA].[VIEWS]
   WHERE TABLE_SCHEMA = N'dbo' AND TABLE_NAME = N'reflection_probe_view'

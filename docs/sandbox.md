@@ -26,7 +26,7 @@ Compare the marker columns against this table.
 
 The remote dbo key deliberately reverses the declaration order. The check
 also requires visibility of dbo.reflection_probe_view on RemoteDb. Missing
-markers, a missing view or an unexpected remote dbo key order cause a nonzero
+or cross-contaminated markers, a missing view or an unexpected remote dbo key order cause a nonzero
 exit. Keep live acceptance pending if Docker, the linked provider or either
 initialization fails. Inspect the first error before retrying.
 
