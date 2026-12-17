@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -84,6 +85,27 @@ def _bracket(ident: str) -> str:
 def _info_schema_4part(cfg: LinkedServerConfig, view: str) -> str:
     # [LinkedServer].[Database].[INFORMATION_SCHEMA].[TABLES]
     return f"{_bracket(cfg.linked_server)}.{_bracket(cfg.database)}.[INFORMATION_SCHEMA].{_bracket(view)}"
+
+
+def _metadata_permission_denied(error: DBAPIError) -> bool:
+    """Match a SQL Server permission diagnostic, never SQLSTATE 42000 alone."""
+    import pyodbc
+
+    if error.connection_invalidated or not isinstance(error.orig, pyodbc.ProgrammingError):
+        return False
+    args = error.orig.args
+    if len(args) != 2 or args[0] != "42000" or not isinstance(args[1], str):
+        return False
+    # A later denial in a diagnostic chain must not hide an earlier error.
+    if re.search(r"\[[A-Z0-9]{5}\]", args[1][7:]):
+        return False
+    # pyodbc includes the native code just before the ODBC function name.
+    # Syntax errors share this SQLSTATE and can quote arbitrary object names.
+    return re.fullmatch(
+        r"\[42000\] \[Microsoft\]\[ODBC Driver \d+ for SQL Server\]\[SQL Server\]"
+        r".* \(229\) \((?:SQLExecDirectW|SQLExecute)\)",
+        args[1],
+    ) is not None
 
 
 class LinkedMSDialect(MSDialect_pyodbc):
@@ -185,7 +207,10 @@ class LinkedMSDialect(MSDialect_pyodbc):
             raise InvalidRequestError(
                 f"Ambiguous linked object {name!r}. Specify a schema to select one match."
             )
-        return rows[0][0] if rows else None
+        if not rows:
+            return None
+        (owner,) = rows[0]
+        return owner
 
     def _linked_objects(
         self,
@@ -250,7 +275,13 @@ class LinkedMSDialect(MSDialect_pyodbc):
     def get_multi_pk_constraint(
         self, connection: Connection, schema: str | None = None, **kw: Any
     ) -> Iterator[tuple[tuple[str | None, str], dict[str, Any]]]:
-        for name, owner in self._linked_objects(connection, schema, **kw).items():
+        try:
+            objects = self._linked_objects(connection, schema, **kw)
+        except DBAPIError as error:
+            if not _metadata_permission_denied(error):
+                raise
+            return
+        for name, owner in objects.items():
             yield (schema, name), self.get_pk_constraint(connection, name, schema=owner)
 
     def get_table_names(
@@ -307,7 +338,9 @@ class LinkedMSDialect(MSDialect_pyodbc):
         cfg = self._require_cfg()
         try:
             eff_schema = self._object_schema(connection, view_name, schema, view_only=True)
-        except DBAPIError:
+        except DBAPIError as error:
+            if not _metadata_permission_denied(error):
+                raise
             return None
         if eff_schema is None:
             return None
@@ -322,11 +355,14 @@ class LinkedMSDialect(MSDialect_pyodbc):
 
         try:
             row = connection.execute(text(stmt), params).first()
-        except Exception:
+        except DBAPIError as error:
+            if not _metadata_permission_denied(error):
+                raise
             return None
-        if not row:
+        if row is None:
             return None
-        return row[0]
+        (definition,) = row
+        return definition
 
     def get_pk_constraint(
         self,
@@ -339,12 +375,14 @@ class LinkedMSDialect(MSDialect_pyodbc):
         Return primary key constraint information.
 
         Best-effort:
-        - If INFORMATION_SCHEMA constraints are accessible, use them.
-        - Otherwise, return an empty PK unless pk_overrides provides one.
+        Missing or inaccessible key metadata yields an empty key. Unexpected
+        query errors propagate. Overrides require successful schema resolution.
         """
         try:
             eff_schema = self._object_schema(connection, table_name, schema)
-        except DBAPIError:
+        except DBAPIError as error:
+            if not _metadata_permission_denied(error):
+                raise
             return {"constrained_columns": [], "name": None}
 
         # 1) Overrides
@@ -379,13 +417,18 @@ class LinkedMSDialect(MSDialect_pyodbc):
 
         try:
             rows = connection.execute(text(stmt), params).all()
-        except Exception:
+        except DBAPIError as error:
+            if not _metadata_permission_denied(error):
+                raise
             return {"constrained_columns": [], "name": None}
 
         if not rows:
             return {"constrained_columns": [], "name": None}
 
-        constrained_columns = [r[0] for r in rows]
+        constrained_columns = [column for column, _ in rows]
+        if None in constrained_columns:
+            # Never expose part of a composite key as a complete identity.
+            return {"constrained_columns": [], "name": None}
         name = rows[0][1]
         return {"constrained_columns": constrained_columns, "name": name}
 

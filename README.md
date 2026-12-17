@@ -85,6 +85,23 @@ for example `insp.get_columns("orders", schema="sales")`. With no match, expect
 an empty column list, an empty key (unless overridden) or a `None` definition.
 Name listings still span visible schemas when no schema is set.
 
+## Missing metadata and query failures
+
+- `get_view_definition()` returns `None` for a missing row or a SQL `NULL` definition.
+- Without an override, `get_pk_constraint()` returns
+  `{"constrained_columns": [], "name": None}` for no rows or a `NULL` column
+  name anywhere in a key. A `NULL` constraint name alone leaves the columns intact.
+- These same empty results apply when SQL Server denies access during schema
+  discovery or the final metadata read. For `get_multi_pk_constraint()`, denied
+  object discovery yields `{}`. A denied key read affects only that object's key.
+
+The dialect recognizes a permission denial only when pyodbc reports the Microsoft
+ODBC Driver's SQL Server diagnostic with SQLSTATE `42000` and native error `229`
+on a valid connection. Other diagnostic formats, syntax errors, connection
+failures and malformed row shapes propagate to the caller. This fallback applies
+only to view definitions and primary keys. It does not apply to column reflection,
+name listings or existence checks.
+
 ## Primary keys (missing PKs)
 
 Many linked-server scenarios expose tables/views without primary key metadata.
@@ -93,7 +110,7 @@ SQLAlchemy can still reflect them, but ORM mapping typically needs a primary key
 Schema resolution happens before key overrides. A schema-qualified override
 takes precedence over a table-only override, which takes precedence over
 reflected keys. A table-only override still applies when the lookup finds no
-visible object. If the lookup itself raises a database driver error, the dialect
+visible object. If SQL Server denies the discovery query as described above, the dialect
 cannot rule out ambiguity and returns an empty key even with a table-only
 override. Pass a schema or set a default to bypass this lookup. An override
 alone cannot disambiguate a name.

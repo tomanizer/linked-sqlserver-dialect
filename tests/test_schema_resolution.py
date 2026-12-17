@@ -129,10 +129,11 @@ def test_failed_schema_discovery_with_override(inspect_remote, explicit, default
         overrides={OBJECT: ["generic"]},
         discovery_error=sa.exc.DBAPIError(None, None, Exception("metadata unavailable")),
     )
-    key = inspector.get_pk_constraint(OBJECT, schema=explicit)
     if explicit or default:
+        key = inspector.get_pk_constraint(OBJECT, schema=explicit)
         assert key["constrained_columns"] == ["generic"]
         assert not calls
     else:
-        assert key == EMPTY_PK
+        with pytest.raises(sa.exc.DBAPIError, match="metadata unavailable"):
+            inspector.get_pk_constraint(OBJECT)
         assert len(calls) == 1
