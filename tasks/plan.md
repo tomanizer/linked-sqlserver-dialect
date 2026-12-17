@@ -32,6 +32,8 @@ mix columns or keys. Broad exception handlers can conceal unrelated failures.
 
 ## GitHub operating model
 
+Start with the [coordinator kickoff and resume instructions](kickoff.md).
+
 Use Issues for scope and status, PRs for evidence and CI for repeatable checks.
 Start with two workers and one coordinator. A saved issue filter is sufficient.
 Keep a single writer for queue state, especially when workers share a login.
