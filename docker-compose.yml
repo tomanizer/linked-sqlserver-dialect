@@ -19,7 +19,7 @@ services:
       ACCEPT_EULA: "Y"
       MSSQL_SA_PASSWORD: "YourStrong(!)Password1"
     ports:
-      - "14331:1433"
+      - "127.0.0.1:14331:1433"
     healthcheck:
       test:
         [
@@ -36,7 +36,7 @@ services:
       ACCEPT_EULA: "Y"
       MSSQL_SA_PASSWORD: "YourStrong(!)Password2"
     ports:
-      - "14332:1433"
+      - "127.0.0.1:14332:1433"
     healthcheck:
       test:
         [

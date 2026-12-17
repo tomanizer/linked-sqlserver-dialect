@@ -18,6 +18,9 @@ class FakeResult:
     def all(self):
         return self._rows
 
+    def first(self):
+        return self._rows[0] if self._rows else None
+
     def mappings(self):
         return FakeMappingsResult(self._mappings)
 
