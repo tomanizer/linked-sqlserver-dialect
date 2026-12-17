@@ -1,9 +1,10 @@
 # Initial issue briefs
 
-These are proposed specifications. Publish each once, link its issue here and
-track subsequent status only on GitHub. All tasks include the AGENTS.md checks.
+Track status and subsequent changes on GitHub. All tasks include the AGENTS.md checks.
 
 ## A — Trace public reflection calls on SQLAlchemy 2.0 and 2.1
+
+[Issue #4](https://github.com/tomanizer/linked-sqlserver-dialect/issues/4)
 
 **Dependencies** None after the reviewed baseline. **Files** tests/test_public_reflection.py,
 .github/workflows/ci.yml, docs/reflection-matrix.md.
@@ -20,6 +21,8 @@ track subsequent status only on GitHub. All tasks include the AGENTS.md checks.
 
 ## B — Build a collision fixture for the isolated sandbox
 
+[Issue #5](https://github.com/tomanizer/linked-sqlserver-dialect/issues/5)
+
 **Dependencies** None after the reviewed baseline. **Files** mssql/primary.sql,
 mssql/remote.sql, scripts/check_fixture.sql, docs/sandbox.md.
 
@@ -33,6 +36,8 @@ mssql/remote.sql, scripts/check_fixture.sql, docs/sandbox.md.
 
 ## C — Prevent ambiguous single-object metadata
 
+[Issue #6](https://github.com/tomanizer/linked-sqlserver-dialect/issues/6)
+
 **Dependencies** A and maintainer approval of schema semantics.
 **Files** linked_sqlserver_dialect/base.py, tests/test_schema_resolution.py, README.md.
 
@@ -44,6 +49,8 @@ mssql/remote.sql, scripts/check_fixture.sql, docs/sandbox.md.
 - [ ] Run pytest -q tests/test_schema_resolution.py and A's public path tests.
 
 ## D — Keep supported bulk and existence lookups on the linked database
+
+[Issue #7](https://github.com/tomanizer/linked-sqlserver-dialect/issues/7)
 
 **Dependencies** A and C. **Files** linked_sqlserver_dialect/base.py,
 tests/test_public_reflection.py, docs/reflection-matrix.md.
@@ -57,6 +64,8 @@ tests/test_public_reflection.py, docs/reflection-matrix.md.
 
 ## E — Separate missing metadata from failed queries
 
+[Issue #8](https://github.com/tomanizer/linked-sqlserver-dialect/issues/8)
+
 **Dependencies** D and maintainer agreement on fallback behavior.
 **Files** linked_sqlserver_dialect/base.py, tests/test_metadata_errors.py, README.md.
 
@@ -67,6 +76,8 @@ tests/test_public_reflection.py, docs/reflection-matrix.md.
 - [ ] Run pytest -q tests/test_metadata_errors.py against both dependency lines.
 
 ## F — Verify release behavior against the sandbox
+
+[Issue #9](https://github.com/tomanizer/linked-sqlserver-dialect/issues/9)
 
 **Dependencies** B, D and E. **Files** scripts/smoke_test.py,
 tests/integration/test_linked_reflection.py, README.md, CHANGELOG.md.
