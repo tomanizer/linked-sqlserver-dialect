@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from typing import Any
 
 from sqlalchemy import text
 from sqlalchemy.dialects.mssql.pyodbc import MSDialect_pyodbc
 from sqlalchemy.engine import Connection
+from sqlalchemy.engine.reflection import ObjectKind, ObjectScope
 from sqlalchemy.exc import DBAPIError, InvalidRequestError
 from sqlalchemy.sql import sqltypes
 
@@ -100,10 +102,11 @@ class LinkedMSDialect(MSDialect_pyodbc):
 
     Implemented reflection methods:
     - get_table_names()
-    - get_columns()
+    - has_table()
+    - get_columns(), get_multi_columns()
     - get_view_names()
     - get_view_definition() (best-effort; may return None if permissions prevent it)
-    - get_pk_constraint() (best-effort + optional overrides)
+    - get_pk_constraint(), get_multi_pk_constraint() (best-effort + optional overrides)
     """
 
     name = "linked_mssql"
@@ -183,6 +186,72 @@ class LinkedMSDialect(MSDialect_pyodbc):
                 f"Ambiguous linked object {name!r}. Specify a schema to select one match."
             )
         return rows[0][0] if rows else None
+
+    def _linked_objects(
+        self,
+        connection: Connection,
+        schema: str | None,
+        filter_names: Sequence[str] | None = None,
+        kind: ObjectKind = ObjectKind.TABLE,
+        scope: ObjectScope = ObjectScope.DEFAULT,
+        **kw: Any,
+    ) -> dict[str, str]:
+        """Map visible linked object names to their resolved schema."""
+        if ObjectScope.DEFAULT not in scope:
+            return {}
+        tables = ObjectKind.TABLE in kind
+        views = ObjectKind.VIEW in kind
+        if not (tables or views):
+            return {}
+
+        source = _info_schema_4part(self._require_cfg(), "TABLES")
+        sql = f"SELECT TABLE_SCHEMA, TABLE_NAME FROM {source} WHERE 1=1"
+        params = {}
+        effective = self._effective_schema(schema)
+        if effective is not None:
+            sql += " AND TABLE_SCHEMA = :schema"
+            params["schema"] = effective
+        if not (tables and views):
+            sql += " AND TABLE_TYPE = :object_type"
+            params["object_type"] = "BASE TABLE" if tables else "VIEW"
+
+        # Let the server match filtered names using its collation, while
+        # retaining the spelling requested by Inspector (including autoload).
+        if filter_names:
+            sql += " AND TABLE_NAME = :object_name"
+        stmt = text(sql)
+        objects = {}
+        names = dict.fromkeys(filter_names) if filter_names else [None]
+        for requested in names:
+            if requested is not None:
+                params["object_name"] = requested
+            for owner, name in connection.execute(stmt, params).all():
+                key = requested if requested is not None else name
+                if key in objects:
+                    raise InvalidRequestError(
+                        f"Ambiguous linked object {key!r}. Specify a schema to select one match."
+                    )
+                objects[key] = owner
+        return objects
+
+    def has_table(
+        self, connection: Connection, table_name: str, schema: str | None = None, **kw: Any
+    ) -> bool:
+        return bool(self._linked_objects(connection, schema, [table_name], ObjectKind.ANY))
+
+    def get_multi_columns(
+        self, connection: Connection, schema: str | None = None, **kw: Any
+    ) -> Iterator[tuple[tuple[str | None, str], list[dict[str, Any]]]]:
+        for name, owner in self._linked_objects(connection, schema, **kw).items():
+            columns = self.get_columns(connection, name, schema=owner)
+            if columns:
+                yield (schema, name), columns
+
+    def get_multi_pk_constraint(
+        self, connection: Connection, schema: str | None = None, **kw: Any
+    ) -> Iterator[tuple[tuple[str | None, str], dict[str, Any]]]:
+        for name, owner in self._linked_objects(connection, schema, **kw).items():
+            yield (schema, name), self.get_pk_constraint(connection, name, schema=owner)
 
     def get_table_names(
         self, connection: Connection, schema: str | None = None, **kw: Any
