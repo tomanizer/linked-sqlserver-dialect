@@ -60,16 +60,31 @@ engine = create_engine(
 )
 ```
 
-## Scope / Limitations (by design)
+## Supported reflection and limitations
 
-The dialect supports these linked-server reflection methods.
+These Inspector methods query the linked database on SQLAlchemy 2.0 and 2.1.
 
-- Tables: `get_table_names()`
-- Columns: `get_columns()`
-- Views: `get_view_names()` and best-effort `get_view_definition()`
-- Primary keys: best-effort `get_pk_constraint()` and explicit overrides
+| Metadata | Methods |
+| --- | --- |
+| Tables and views | `get_table_names()`, `get_view_names()`, `has_table()` (includes views) |
+| Columns | `get_columns()`, `get_multi_columns()` |
+| Primary keys | `get_pk_constraint()`, `get_multi_pk_constraint()` (best effort, with overrides) |
+| View text | `get_view_definition()` (best effort) |
 
-Linked-server foreign key and index reflection are unsupported.
+Bulk calls default to tables. Their result keys use the schema passed to
+Inspector, including `None` when omitted. See the [reflection matrix](docs/reflection-matrix.md)
+for filtering, round trips and the tested versions.
+
+**Use a separate ordinary `mssql+pyodbc` engine for host DDL**, including
+`create_all()` and `drop_all()`. Ordinary SQL and DDL execute on the host,
+but a `checkfirst` existence check can consult the linked database. SQLAlchemy
+2.1's `has_multi_table()` still uses host metadata
+([#15](https://github.com/tomanizer/linked-sqlserver-dialect/issues/15)).
+
+Full `Table(..., autoload_with=engine)` is unsupported. It can combine linked
+columns and keys with host foreign key metadata. Linked foreign key and index
+reflection remain unsupported
+([#13](https://github.com/tomanizer/linked-sqlserver-dialect/issues/13)).
 
 ## Choosing a schema
 
@@ -83,6 +98,7 @@ A unique match selects its schema. Multiple matches raise
 `sqlalchemy.exc.InvalidRequestError`. To disambiguate, pass a schema explicitly,
 for example `insp.get_columns("orders", schema="sales")`. With no match, expect
 an empty column list, an empty key (unless overridden) or a `None` definition.
+Without a schema, `has_table()` and bulk lookups also reject ambiguous names.
 Name listings still span visible schemas when no schema is set.
 
 ## Missing metadata and query failures
@@ -146,29 +162,28 @@ This repo includes a local-only Docker Compose setup with:
 - `sql2`: remote SQL Server (hosts the schema/data)
 - `init`: seeds `sql2` and creates a linked server on `sql1`
 
-### Start it
+### Verify reflection against the sandbox
 
-From the repo root:
-
-```bash
-docker compose up -d --build
-```
-
-### Run a real reflection check against the sandbox
-
-From your host, connect on `127.0.0.1:14331`. Both SQL Server ports are bound to IPv4 loopback.
+Follow [the sandbox setup and fixture checks](docs/sandbox.md) through the
+marker comparison. Keep the containers running for the tests. In each
+development environment, set `SANDBOX_PASSWORD` privately to the URL-encoded
+local sandbox password. Use `127.0.0.1:14331` on the host or `sql1` inside the
+devcontainer. The URL path selects **HostDb** on sql1. The `database` query
+parameter selects **RemoteDb** through LS_REMOTE.
 
 ```bash
-export LINKED_MSSQL_URL='linked_mssql+pyodbc://sa:YourStrong(!)Password1@127.0.0.1:14331/master?driver=ODBC+Driver+18+for+SQL+Server&TrustServerCertificate=yes&linked_server=LS_REMOTE&database=RemoteDb&schema=dbo'
-python scripts/smoke_test.py --table example_table
+(
+  export LINKED_MSSQL_URL="linked_mssql+pyodbc://sa:${SANDBOX_PASSWORD:?}@127.0.0.1:14331/HostDb?driver=ODBC+Driver+18+for+SQL+Server&TrustServerCertificate=yes&linked_server=LS_REMOTE&database=RemoteDb"
+  python -m pytest -q tests/integration/test_linked_reflection.py
+)
 ```
 
-From inside the devcontainer (service DNS name `sql1`):
-
-```bash
-export LINKED_MSSQL_URL='linked_mssql+pyodbc://sa:YourStrong(!)Password1@sql1/master?driver=ODBC+Driver+18+for+SQL+Server&TrustServerCertificate=yes&linked_server=LS_REMOTE&database=RemoteDb&schema=dbo'
-python scripts/smoke_test.py --table example_table
-```
+Run once with `SQLAlchemy>=2.0,<2.1` and once with `SQLAlchemy>=2.1,<2.2`.
+The tests compare host and linked markers, ordered keys, view metadata,
+overrides and duplicate names across schemas. They set their own schema and
+key options. An unset `LINKED_MSSQL_URL` skips these tests. A supplied but
+invalid or unreachable URL fails setup. Keep this variable unset during
+ordinary offline runs. Follow the sandbox cleanup instructions when finished.
 
 ### Notes / troubleshooting
 

@@ -1,0 +1,109 @@
+"""Opt in with LINKED_MSSQL_URL pointing to the fixture in docs/sandbox.md."""
+
+import os
+from contextlib import ExitStack
+
+import pytest
+from sqlalchemy import create_engine, inspect, text
+from sqlalchemy.engine import make_url
+from sqlalchemy.exc import InvalidRequestError
+
+import linked_sqlserver_dialect  # noqa: F401  Register the checkout's dialect.
+
+TABLE = "reflection_probe"
+VIEW = "reflection_probe_view"
+
+
+@pytest.fixture(scope="module")
+def inspectors():
+    if "LINKED_MSSQL_URL" not in os.environ:
+        pytest.skip("Set LINKED_MSSQL_URL to run the sandbox checks")
+
+    with ExitStack() as stack:
+        def connect(url):
+            engine = create_engine(url, connect_args={"timeout": 5})
+            stack.callback(engine.dispose)
+            return stack.enter_context(engine.connect())
+
+        try:
+            url = make_url(os.environ["LINKED_MSSQL_URL"])
+            if (
+                url.drivername != "linked_mssql+pyodbc"
+                or url.database != "HostDb"
+                or url.query.get("linked_server") != "LS_REMOTE"
+                or url.query.get("database") != "RemoteDb"
+            ):
+                pytest.fail("LINKED_MSSQL_URL must target the fixture in docs/sandbox.md", pytrace=False)
+            url = url.difference_update_query(["schema", "pk_overrides"])
+            conn = connect(url)
+            overridden = connect(url.update_query_dict({
+                "schema": "dbo", "pk_overrides": f"dbo.{TABLE}=remote_marker"
+            }))
+        except Exception as error:
+            # URL parsing and driver diagnostics may contain credentials.
+            raise pytest.fail.Exception(
+                f"Cannot connect using LINKED_MSSQL_URL ({type(error).__name__})",
+                pytrace=False,
+            ) from None
+
+        # Ordinary execution must still see the colliding host table.
+        assert list(conn.exec_driver_sql("SELECT TOP (0) * FROM dbo.reflection_probe").keys()) == [
+            "id", "host_marker"
+        ]
+        yield inspect(conn), inspect(overridden)
+
+
+@pytest.mark.parametrize(
+    "schema, columns, key",
+    [
+        ("dbo", ["id", "tenant_id", "remote_marker"], ["tenant_id", "id"]),
+        ("archive", ["id", "archive_marker"], ["id"]),
+    ],
+)
+def test_remote_table(inspectors, schema, columns, key):
+    inspector, _ = inspectors
+    assert TABLE in inspector.get_table_names(schema=schema)
+    assert inspector.has_table(TABLE, schema=schema)
+    assert [c["name"] for c in inspector.get_columns(TABLE, schema=schema)] == columns
+    assert inspector.get_pk_constraint(TABLE, schema=schema)["constrained_columns"] == key
+
+    bulk = inspector.get_multi_columns(schema=schema, filter_names=[TABLE])
+    assert [c["name"] for c in bulk[schema, TABLE]] == columns
+    keys = inspector.get_multi_pk_constraint(schema=schema, filter_names=[TABLE])
+    assert keys[schema, TABLE]["constrained_columns"] == key
+
+
+def test_remote_view(inspectors):
+    inspector, _ = inspectors
+    assert VIEW in inspector.get_view_names(schema="dbo")
+    assert inspector.has_table(VIEW)
+    assert not inspector.has_table(VIEW, schema="archive")
+    assert [c["name"] for c in inspector.get_columns(VIEW)] == ["tenant_id", "id", "remote_marker"]
+
+    # The fixture's read-only login may see the view but not its definition.
+    expected = inspector.bind.execute(
+        text(
+            "SELECT VIEW_DEFINITION FROM [LS_REMOTE].[RemoteDb].[INFORMATION_SCHEMA].[VIEWS] "
+            "WHERE TABLE_SCHEMA = :schema AND TABLE_NAME = :name"
+        ),
+        {"schema": "dbo", "name": VIEW},
+    ).scalar_one()
+    assert inspector.get_view_definition(VIEW) == expected
+
+
+def test_override_with_default_schema(inspectors):
+    _, inspector = inspectors
+    expected = {"name": None, "constrained_columns": ["remote_marker"]}
+    assert inspector.get_pk_constraint(TABLE) == expected
+    assert inspector.get_multi_pk_constraint(filter_names=[TABLE]) == {(None, TABLE): expected}
+    assert inspector.get_pk_constraint(TABLE, schema="archive")["constrained_columns"] == ["id"]
+
+
+def test_ambiguous_table(inspectors):
+    inspector, _ = inspectors
+    for lookup in (inspector.get_columns, inspector.get_pk_constraint, inspector.has_table):
+        with pytest.raises(InvalidRequestError, match="Ambiguous linked object"):
+            lookup(TABLE)
+    for lookup in (inspector.get_multi_columns, inspector.get_multi_pk_constraint):
+        with pytest.raises(InvalidRequestError, match="Ambiguous linked object"):
+            lookup(filter_names=[TABLE])
