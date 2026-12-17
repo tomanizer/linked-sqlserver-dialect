@@ -80,6 +80,7 @@ def test_columns(connection, bulk):
     inspector = sa.inspect(connection)
     if bulk:
         result = inspector.get_multi_columns(schema="dbo", filter_names=["widget"])
+        assert set(result) == {("dbo", "widget")}
         columns = result["dbo", "widget"]
     else:
         columns = inspector.get_columns("widget", schema="dbo")
@@ -92,6 +93,7 @@ def test_keys(connection, bulk, name, expected):
     inspector = sa.inspect(connection)
     if bulk:
         result = inspector.get_multi_pk_constraint(schema="dbo", filter_names=[name])
+        assert set(result) == {("dbo", name)}
         key = result["dbo", name]
     else:
         key = inspector.get_pk_constraint(name, schema="dbo")
@@ -105,5 +107,14 @@ def test_has_table(connection):
 
 @HOST_READ
 def test_autoload(connection):
-    table = sa.Table("widget", sa.MetaData(), schema="dbo", autoload_with=connection)
+    try:
+        table = sa.Table("widget", sa.MetaData(), schema="dbo", autoload_with=connection)
+    except HostLookup as exc:
+        expected = (
+            "INFORMATION_SCHEMA.REFERENTIAL_CONSTRAINTS"
+            if sa.__version__.startswith("2.0.")
+            else "FROM sys.objects"
+        )
+        assert expected in str(exc)
+        raise
     assert table.c.keys() == ["remote_id"]
