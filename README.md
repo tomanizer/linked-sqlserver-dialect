@@ -69,14 +69,34 @@ The dialect supports these linked-server reflection methods.
 - Views: `get_view_names()` and best-effort `get_view_definition()`
 - Primary keys: best-effort `get_pk_constraint()` and explicit overrides
 
-Linked-server foreign key and index reflection are unsupported. Set `schema`
-when multiple schemas contain tables with the same name. Without a schema
-filter, reflection can combine their columns and primary keys.
+Linked-server foreign key and index reflection are unsupported.
+
+## Choosing a schema
+
+For `get_columns()`, `get_pk_constraint()` and `get_view_definition()`, the
+call's `schema` argument takes precedence over the configured default. Without
+either, the dialect performs one additional linked lookup for visible matches.
+Column and key lookups consider tables and views. Definition lookups consider
+views only.
+
+A unique match selects its schema. Multiple matches raise
+`sqlalchemy.exc.InvalidRequestError`. To disambiguate, pass a schema explicitly,
+for example `insp.get_columns("orders", schema="sales")`. With no match, expect
+an empty column list, an empty key (unless overridden) or a `None` definition.
+Name listings still span visible schemas when no schema is set.
 
 ## Primary keys (missing PKs)
 
 Many linked-server scenarios expose tables/views without primary key metadata.
 SQLAlchemy can still reflect them, but ORM mapping typically needs a primary key.
+
+Schema resolution happens before key overrides. A schema-qualified override
+takes precedence over a table-only override, which takes precedence over
+reflected keys. A table-only override still applies when the lookup finds no
+visible object. If the lookup itself raises a database driver error, the dialect
+cannot rule out ambiguity and returns an empty key even with a table-only
+override. Pass a schema or set a default to bypass this lookup. An override
+alone cannot disambiguate a name.
 
 You can provide **primary key overrides** in a few ways:
 

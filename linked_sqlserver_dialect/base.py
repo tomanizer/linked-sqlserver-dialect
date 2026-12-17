@@ -6,6 +6,7 @@ from typing import Any
 from sqlalchemy import text
 from sqlalchemy.dialects.mssql.pyodbc import MSDialect_pyodbc
 from sqlalchemy.engine import Connection
+from sqlalchemy.exc import DBAPIError, InvalidRequestError
 from sqlalchemy.sql import sqltypes
 
 
@@ -160,6 +161,29 @@ class LinkedMSDialect(MSDialect_pyodbc):
         cfg = self._require_cfg()
         return cfg.default_schema
 
+    def _object_schema(
+        self,
+        connection: Connection,
+        name: str,
+        schema: str | None,
+        *,
+        view_only: bool = False,
+    ) -> str | None:
+        effective = self._effective_schema(schema)
+        if effective is not None:
+            return effective
+
+        # TABLES includes views and objects without keys. Constraint rows alone
+        # cannot distinguish an unkeyed namesake from a unique table.
+        source = _info_schema_4part(self._require_cfg(), "VIEWS" if view_only else "TABLES")
+        stmt = text(f"SELECT TOP (2) TABLE_SCHEMA FROM {source} WHERE TABLE_NAME = :object_name")
+        rows = connection.execute(stmt, {"object_name": name}).all()
+        if len(rows) > 1:
+            raise InvalidRequestError(
+                f"Ambiguous linked object {name!r}. Specify a schema to select one match."
+            )
+        return rows[0][0] if rows else None
+
     def get_table_names(
         self, connection: Connection, schema: str | None = None, **kw: Any
     ) -> list[str]:
@@ -212,18 +236,20 @@ class LinkedMSDialect(MSDialect_pyodbc):
         DEFINITION permissions on the remote objects.
         """
         cfg = self._require_cfg()
-        eff_schema = self._effective_schema(schema)
+        try:
+            eff_schema = self._object_schema(connection, view_name, schema, view_only=True)
+        except DBAPIError:
+            return None
+        if eff_schema is None:
+            return None
 
         from_obj = _info_schema_4part(cfg, "VIEWS")
         stmt = (
             f"SELECT VIEW_DEFINITION "
             f"FROM {from_obj} "
-            f"WHERE TABLE_NAME = :view_name"
+            f"WHERE TABLE_NAME = :view_name AND TABLE_SCHEMA = :schema"
         )
-        params: dict[str, Any] = {"view_name": view_name}
-        if eff_schema is not None:
-            stmt += " AND TABLE_SCHEMA = :schema"
-            params["schema"] = eff_schema
+        params = {"view_name": view_name, "schema": eff_schema}
 
         try:
             row = connection.execute(text(stmt), params).first()
@@ -247,7 +273,10 @@ class LinkedMSDialect(MSDialect_pyodbc):
         - If INFORMATION_SCHEMA constraints are accessible, use them.
         - Otherwise, return an empty PK unless pk_overrides provides one.
         """
-        eff_schema = self._effective_schema(schema)
+        try:
+            eff_schema = self._object_schema(connection, table_name, schema)
+        except DBAPIError:
+            return {"constrained_columns": [], "name": None}
 
         # 1) Overrides
         if eff_schema is not None:
@@ -257,6 +286,9 @@ class LinkedMSDialect(MSDialect_pyodbc):
         cols = self._pk_overrides.get((None, table_name.lower()))
         if cols:
             return {"constrained_columns": cols, "name": None}
+
+        if eff_schema is None:
+            return {"constrained_columns": [], "name": None}
 
         # 2) INFORMATION_SCHEMA
         cfg = self._require_cfg()
@@ -271,13 +303,10 @@ class LinkedMSDialect(MSDialect_pyodbc):
             f" AND tc.TABLE_SCHEMA = kcu.TABLE_SCHEMA "
             f" AND tc.TABLE_NAME = kcu.TABLE_NAME "
             f"WHERE tc.CONSTRAINT_TYPE = 'PRIMARY KEY' "
-            f"  AND tc.TABLE_NAME = :table_name"
+            f"  AND tc.TABLE_NAME = :table_name AND tc.TABLE_SCHEMA = :schema "
+            f"ORDER BY kcu.ORDINAL_POSITION"
         )
-        params: dict[str, Any] = {"table_name": table_name}
-        if eff_schema is not None:
-            stmt += " AND tc.TABLE_SCHEMA = :schema"
-            params["schema"] = eff_schema
-        stmt += " ORDER BY kcu.ORDINAL_POSITION"
+        params = {"table_name": table_name, "schema": eff_schema}
 
         try:
             rows = connection.execute(text(stmt), params).all()
@@ -299,7 +328,9 @@ class LinkedMSDialect(MSDialect_pyodbc):
         **kw: Any,
     ) -> list[dict[str, Any]]:
         cfg = self._require_cfg()
-        eff_schema = self._effective_schema(schema)
+        eff_schema = self._object_schema(connection, table_name, schema)
+        if eff_schema is None:
+            return []
 
         from_obj = _info_schema_4part(cfg, "COLUMNS")
         stmt = (
@@ -309,13 +340,10 @@ class LinkedMSDialect(MSDialect_pyodbc):
             f"DATETIME_PRECISION, "
             f"IS_NULLABLE, COLUMN_DEFAULT "
             f"FROM {from_obj} "
-            f"WHERE TABLE_NAME = :table_name"
+            f"WHERE TABLE_NAME = :table_name AND TABLE_SCHEMA = :schema "
+            f"ORDER BY ORDINAL_POSITION"
         )
-        params: dict[str, Any] = {"table_name": table_name}
-        if eff_schema is not None:
-            stmt += " AND TABLE_SCHEMA = :schema"
-            params["schema"] = eff_schema
-        stmt += " ORDER BY ORDINAL_POSITION"
+        params = {"table_name": table_name, "schema": eff_schema}
 
         rows = connection.execute(text(stmt), params).mappings().all()
 
