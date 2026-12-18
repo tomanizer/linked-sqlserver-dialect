@@ -1,18 +1,28 @@
 # Changelog
 
-## Unreleased
+## 0.3.0 (unreleased)
 
-- Route Inspector bulk column and primary key lookups and `has_table()` to
-  the linked database on SQLAlchemy 2.0 and 2.1.
-- Reject ambiguous lookups across schemas with `InvalidRequestError`.
-  Pass an explicit schema or configure a default to select a match.
-- Propagate unexpected view and primary key query errors. Missing metadata
-  and recognized permission denials still return best-effort results.
-- Add opt-in integration checks against distinct host and remote objects.
+### Migration from 0.2.1
 
-Full table autoload and SQLAlchemy 2.1's `has_multi_table()` can still read
-host metadata. Use an ordinary MSSQL engine for host DDL and its `checkfirst`
-lookups. See the [reflection limitations](README.md#supported-reflection-and-limitations).
+- Inspect linked objects with `inspect(engine)`. Single and bulk columns,
+  primary keys and existence checks now use the linked catalog. SQLAlchemy
+  2.1 also supports `Inspector.has_multi_table()`. DDL and its table
+  existence checks use the host.
+- Pass an explicit or default schema if names overlap. Ambiguous lookups
+  raise `InvalidRequestError` even when a table-only key override exists.
+- Handle `NotImplementedError` on direct requests for unsupported metadata.
+  Autoload emits `SAWarning` and returns only columns and best-effort primary
+  keys. Omitted constraints and indexes may exist on the linked server.
+- View and key queries now propagate unexpected errors. Missing metadata and
+  recognized SQL Server permission denials retain best-effort results.
+- Bulk reflection can require a query per table. Filter by name when only a
+  few tables are needed. See the [local measurements](docs/benchmarks.md).
+
+### Verification and packaging
+
+- Run linked-server integration tests in CI on SQLAlchemy 2.0 and 2.1.
+- Include the test helpers, sandbox and benchmark in the source distribution.
+  Source builds require setuptools 77.0.3 or newer for the license metadata.
 
 ## 0.2.1 (2025-12-24)
 

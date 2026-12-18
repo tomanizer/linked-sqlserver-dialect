@@ -1,6 +1,6 @@
 [project]
 name = "linked-sqlserver-dialect"
-version = "0.2.1"
+version = "0.3.0"
 description = "SQLAlchemy dialect for SQL Server linked servers (reflection via INFORMATION_SCHEMA)"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -39,7 +39,7 @@ dev = [
 "linked_mssql.pyodbc" = "linked_sqlserver_dialect.pyodbc:LinkedMSDialect_pyodbc"
 
 [build-system]
-requires = ["setuptools>=68", "wheel"]
+requires = ["setuptools>=77.0.3", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools.packages.find]

@@ -3,6 +3,11 @@
 SQLAlchemy dialect for **SQL Server linked servers** where reflection must use
 `INFORMATION_SCHEMA` (no `sp_tables` / `sp_columns` access).
 
+**Upgrading from 0.2.1?** Specify a schema for duplicate object names, and
+use `inspect(engine)` to check linked tables. Autoload now warns about
+omitted metadata. SQL statements against a reflected table still target the
+host. See the [migration notes](https://github.com/tomanizer/linked-sqlserver-dialect/blob/main/CHANGELOG.md).
+
 ## Requirements
 
 - Python >= 3.11
@@ -76,8 +81,10 @@ checks linked tables and views. It returns a boolean for each distinct
 `(schema, name)` pair, including `False` for missing objects. An empty list
 returns `{}`. Bulk column and key lookups default to tables. All bulk
 result keys keep the requested schema, including `None` when omitted.
-See the [reflection matrix](docs/reflection-matrix.md) for filtering, round
-trips and the tested versions.
+See the [reflection matrix](https://github.com/tomanizer/linked-sqlserver-dialect/blob/main/docs/reflection-matrix.md) for filtering, round
+trips and the tested versions. The [sandbox benchmark](https://github.com/tomanizer/linked-sqlserver-dialect/blob/main/docs/benchmarks.md)
+measured 101 statements for all columns of 100 tables, compared with four
+statements for two filtered names.
 
 **Ordinary SQL and DDL execute on the host.** The table existence checks for
 `create_all(checkfirst=True)` and `drop_all(checkfirst=True)` use the host
@@ -177,7 +184,7 @@ This repo includes a local-only Docker Compose setup with:
 
 ### Verify reflection against the sandbox
 
-Follow [the sandbox setup and fixture checks](docs/sandbox.md) through the
+Follow [the sandbox setup and fixture checks](https://github.com/tomanizer/linked-sqlserver-dialect/blob/main/docs/sandbox.md) through the
 marker comparison. Keep the containers running for the tests. In each
 development environment, set `SANDBOX_PASSWORD` privately to the URL-encoded
 local sandbox password. Use `127.0.0.1:14331` on the host or `sql1` inside the

@@ -30,7 +30,23 @@ jobs:
       - name: Tests
         run: pytest -q
       - name: Build
-        run: python -m build
+        run: |
+          python -m build
+          python -m twine check --strict dist/*
+      - name: Check source distribution contents
+        shell: python
+        run: |
+          import tarfile
+          from pathlib import Path
+
+          archive, = Path("dist").glob("*.tar.gz")
+          with tarfile.open(archive) as source:
+              paths = {Path(name).relative_to(archive.name.removesuffix(".tar.gz"))
+                       for name in source.getnames()}
+          expected = set(Path("tests").rglob("*.py")) | {Path("scripts/benchmark_reflection.py")}
+          missing = expected - paths
+          if missing:
+              raise SystemExit(f"Missing from source archive: {sorted(missing)}")
 
   integration:
     runs-on: ubuntu-24.04
