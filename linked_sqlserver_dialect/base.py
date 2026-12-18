@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+import warnings
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -8,8 +9,8 @@ from typing import Any
 from sqlalchemy import text
 from sqlalchemy.dialects.mssql.pyodbc import MSDialect_pyodbc
 from sqlalchemy.engine import Connection
-from sqlalchemy.engine.reflection import ObjectKind, ObjectScope
-from sqlalchemy.exc import DBAPIError, InvalidRequestError
+from sqlalchemy.engine.reflection import Inspector, ObjectKind, ObjectScope
+from sqlalchemy.exc import DBAPIError, InvalidRequestError, SAWarning
 from sqlalchemy.sql import sqltypes
 
 
@@ -108,6 +109,42 @@ def _metadata_permission_denied(error: DBAPIError) -> bool:
     ) is not None
 
 
+_AUTOLOAD = object()
+
+
+def _unsupported(feature: str):
+    def reflect(self, *args: Any, **kw: Any):
+        if kw.get("_linked_autoload") is _AUTOLOAD:
+            return ()
+        raise NotImplementedError(f"Reflection of {feature} is unsupported for linked objects")
+
+    return reflect
+
+
+class _LinkedInspector(Inspector):
+    # Both Table and MetaData use this hook in SQLAlchemy 2.0 and 2.1.
+    # Mark only this batch. Direct calls must never imply that unsupported
+    # metadata was checked and found empty.
+    def _get_reflection_info(self, *args: Any, **kw: Any):
+        info = super()._get_reflection_info(*args, _linked_autoload=_AUTOLOAD, **kw)
+        if info.columns:
+            warnings.warn(
+                "Linked autoload reflects only columns and primary keys. "
+                "It omits foreign keys, indexes, unique and check constraints, "
+                "table comments and table options.",
+                SAWarning,
+                stacklevel=3,
+            )
+        return info
+
+    # Keep DDL's dialect-level existence checks separate from Inspector.
+    has_index = _unsupported("indexes")
+    get_schema_names = has_schema = _unsupported("schemas")
+    get_sequence_names = has_sequence = _unsupported("sequences")
+    get_temp_table_names = get_temp_view_names = _unsupported("temporary objects")
+    get_materialized_view_names = _unsupported("materialized views")
+
+
 class LinkedMSDialect(MSDialect_pyodbc):
     """
     Minimal dialect that reflects tables/columns via INFORMATION_SCHEMA on a
@@ -133,6 +170,14 @@ class LinkedMSDialect(MSDialect_pyodbc):
 
     name = "linked_mssql"
     supports_statement_cache = True
+    inspector = _LinkedInspector
+
+    get_foreign_keys = get_multi_foreign_keys = _unsupported("foreign keys")
+    get_indexes = get_multi_indexes = _unsupported("indexes")
+    get_unique_constraints = get_multi_unique_constraints = _unsupported("unique constraints")
+    get_check_constraints = get_multi_check_constraints = _unsupported("check constraints")
+    get_table_comment = get_multi_table_comment = _unsupported("table comments")
+    get_table_options = get_multi_table_options = _unsupported("table options")
 
     def __init__(
         self,

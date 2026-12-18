@@ -11,10 +11,6 @@ from linked_sqlserver_dialect import LinkedMSDialect_pyodbc
 from tests.conftest import FakeResult
 
 
-class HostLookup(AssertionError):
-    """Reflection reached host metadata for an object with a remote namesake."""
-
-
 @pytest.fixture
 def connection(monkeypatch, request):
     dialect = LinkedMSDialect_pyodbc(
@@ -31,8 +27,6 @@ def connection(monkeypatch, request):
     dialect.server_version_info = (16, 0)
     engine = Engine(StaticPool(creator=Mock), dialect, sa.URL.create("linked_mssql"))
 
-    # A name collision makes host metadata plausible but incorrect.
-    host = {"widget": "host_id", "missing": "host_only_id"}
     remote = {
         ("dbo", "widget"): ("BASE TABLE", ["tenant_id", "remote_id"]),
         ("archive", "widget"): ("BASE TABLE", ["archive_id"]),
@@ -46,13 +40,13 @@ def connection(monkeypatch, request):
         sql = str(statement)
         print(sql)  # Captured by pytest unless run with -s.
         calls.append(sql)
-        if "[LS].[Remote].[INFORMATION_SCHEMA]." not in sql:
-            if any(source in sql for source in (
-                "FROM sys.objects", 'FROM "INFORMATION_SCHEMA"."TABLES"',
-                "INFORMATION_SCHEMA.REFERENTIAL_CONSTRAINTS",
-            )):
-                raise HostLookup(f"Attempted to inspect {host}: {sql}")
-            raise AssertionError(sql)
+        assert "[LS].[Remote].[INFORMATION_SCHEMA]." in sql, sql
+        if sql.startswith("SELECT TABLE_NAME FROM "):
+            kind = "VIEW" if ".[VIEWS]" in sql else "BASE TABLE"
+            return FakeResult(rows=[
+                (name,) for (owner, name), (object_kind, _) in remote.items()
+                if owner == params.get("schema", owner) and object_kind == kind
+            ])
         if ".[TABLES]" in sql:
             for field, param in [
                 ("TABLE_SCHEMA", "schema"), ("TABLE_NAME", "object_name"),
@@ -195,19 +189,76 @@ def test_has_table(connection):
     assert not inspector.has_table("missing")
 
 
-@pytest.mark.xfail(raises=HostLookup, strict=True, reason="#13 inherited foreign key lookup")
-def test_autoload(connection):
-    try:
-        table = sa.Table("widget", sa.MetaData(), schema="dbo", autoload_with=connection)
-    except HostLookup as exc:
-        expected = (
-            "INFORMATION_SCHEMA.REFERENTIAL_CONSTRAINTS"
-            if sa.__version__.startswith("2.0.")
-            else "FROM sys.objects"
-        )
-        assert expected in str(exc)
-        calls = connection.info["calls"][:-1]
-        assert any(".[COLUMNS]" in sql for sql in calls)
-        assert any(".[TABLE_CONSTRAINTS]" in sql for sql in calls)
-        raise
+def assert_widget(table):
     assert table.c.keys() == ["tenant_id", "remote_id"]
+    assert table.primary_key.columns.keys() == ["tenant_id", "remote_id"]
+    assert table.primary_key.name == "remote_pk"
+    assert table.constraints == {table.primary_key}
+    assert not table.indexes
+    assert table.comment is None
+
+
+def test_autoload(connection):
+    with pytest.warns(sa.exc.SAWarning, match="foreign keys.*indexes"):
+        table = sa.Table("widget", sa.MetaData(), schema="dbo", autoload_with=connection)
+    assert_widget(table)
+
+
+def test_metadata_reflect(connection):
+    metadata = sa.MetaData()
+    with pytest.warns(sa.exc.SAWarning, match="foreign keys.*indexes"):
+        metadata.reflect(connection, schema="dbo", only=["widget", "overridden"])
+    assert_widget(metadata.tables["dbo.widget"])
+    assert metadata.tables["dbo.overridden"].primary_key.columns.keys() == ["virtual_id"]
+
+
+def test_metadata_reflect_with_views(connection):
+    metadata = sa.MetaData()
+    with pytest.warns(sa.exc.SAWarning, match="foreign keys.*indexes"):
+        metadata.reflect(connection, schema="archive", views=True)
+    assert metadata.tables["archive.widget"].c.keys() == ["archive_id"]
+    view = metadata.tables["archive.owner's view"]
+    assert view.c.keys() == ["view_id"]
+    assert not view.primary_key.columns
+
+
+@pytest.mark.parametrize("feature", [
+    "foreign_keys", "indexes", "unique_constraints", "check_constraints",
+    "table_comment", "table_options",
+])
+@pytest.mark.parametrize("bulk", [False, True], ids=["single", "bulk"])
+def test_unsupported_metadata(connection, feature, bulk):
+    inspector = sa.inspect(connection)
+    with pytest.raises(NotImplementedError, match="linked"):
+        if bulk:
+            getattr(inspector, f"get_multi_{feature}")(schema="dbo", filter_names=["widget"])
+        else:
+            getattr(inspector, f"get_{feature}")("widget", schema="dbo")
+    assert not connection.info["calls"]
+
+
+@pytest.mark.parametrize("method,args", [
+    ("has_index", ("widget", "ix_widget")),
+    ("get_schema_names", ()),
+    ("has_schema", ("dbo",)),
+    ("get_sequence_names", ()),
+    ("has_sequence", ("seq",)),
+    ("get_temp_table_names", ()),
+    ("get_temp_view_names", ()),
+    ("get_materialized_view_names", ()),
+])
+def test_unsupported_catalog_lookups(connection, method, args):
+    with pytest.raises(NotImplementedError, match="linked"):
+        getattr(sa.inspect(connection), method)(*args)
+    assert not connection.info["calls"]
+
+
+@pytest.mark.parametrize("connection", [None], indirect=True)
+def test_autoload_ambiguous(connection):
+    with pytest.raises(sa.exc.InvalidRequestError, match="Ambiguous linked object"):
+        sa.Table("widget", sa.MetaData(), autoload_with=connection)
+
+
+def test_autoload_missing(connection):
+    with pytest.raises(sa.exc.NoSuchTableError):
+        sa.Table("missing", sa.MetaData(), autoload_with=connection)
