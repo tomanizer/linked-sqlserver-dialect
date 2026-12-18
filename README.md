@@ -71,15 +71,19 @@ These Inspector methods query the linked database on SQLAlchemy 2.0 and 2.1.
 | Primary keys | `get_pk_constraint()`, `get_multi_pk_constraint()` (best effort, with overrides) |
 | View text | `get_view_definition()` (best effort) |
 
-Bulk calls default to tables. Their result keys use the schema passed to
-Inspector, including `None` when omitted. See the [reflection matrix](docs/reflection-matrix.md)
-for filtering, round trips and the tested versions.
+On SQLAlchemy 2.1, `Inspector.has_multi_table(table_names, schema=None)`
+checks linked tables and views. It returns a boolean for each distinct
+`(schema, name)` pair, including `False` for missing objects. An empty list
+returns `{}`. Bulk column and key lookups default to tables. All bulk
+result keys keep the requested schema, including `None` when omitted.
+See the [reflection matrix](docs/reflection-matrix.md) for filtering, round
+trips and the tested versions.
 
-**Use a separate ordinary `mssql+pyodbc` engine for host DDL**, including
-`create_all()` and `drop_all()`. Ordinary SQL and DDL execute on the host,
-but a `checkfirst` existence check can consult the linked database. SQLAlchemy
-2.1's `has_multi_table()` still uses host metadata
-([#15](https://github.com/tomanizer/linked-sqlserver-dialect/issues/15)).
+**Ordinary SQL and DDL execute on the host.** The table existence checks for
+`create_all(checkfirst=True)` and `drop_all(checkfirst=True)` use the host
+catalog through the standard MSSQL dialect. Use `inspect(engine)` for linked
+existence checks. Never use linked reflection to decide which host tables to
+drop. A host table with the same name can be dropped even if its columns differ.
 
 ### Partial autoload
 

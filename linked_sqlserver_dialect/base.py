@@ -137,7 +137,24 @@ class _LinkedInspector(Inspector):
             )
         return info
 
-    # Keep DDL's dialect-level existence checks separate from Inspector.
+    # DDL checkfirst calls the dialect directly. Leave both MSSQL existence
+    # methods inherited so that they check the host where DDL will run.
+    def has_table(
+        self, table_name: str, schema: str | None = None, **kw: Any
+    ) -> bool:
+        with self._operation_context() as conn:
+            return bool(self.dialect._linked_objects(conn, schema, [table_name], ObjectKind.ANY))
+
+    if hasattr(Inspector, "has_multi_table"):  # SQLAlchemy 2.1+
+        def has_multi_table(
+            self, table_names: Sequence[str], schema: str | None = None, **kw: Any
+        ) -> dict[tuple[str | None, str], bool]:
+            if not table_names:
+                return {}
+            with self._operation_context() as conn:
+                found = self.dialect._linked_objects(conn, schema, table_names, ObjectKind.ANY)
+            return {(schema, name): name in found for name in table_names}
+
     has_index = _unsupported("indexes")
     get_schema_names = has_schema = _unsupported("schemas")
     get_sequence_names = has_sequence = _unsupported("sequences")
@@ -161,7 +178,6 @@ class LinkedMSDialect(MSDialect_pyodbc):
 
     Implemented reflection methods:
     - get_table_names()
-    - has_table()
     - get_columns(), get_multi_columns()
     - get_view_names()
     - get_view_definition() (best-effort; may return None if permissions prevent it)
@@ -303,11 +319,6 @@ class LinkedMSDialect(MSDialect_pyodbc):
                     )
                 objects[key] = owner
         return objects
-
-    def has_table(
-        self, connection: Connection, table_name: str, schema: str | None = None, **kw: Any
-    ) -> bool:
-        return bool(self._linked_objects(connection, schema, [table_name], ObjectKind.ANY))
 
     def get_multi_columns(
         self, connection: Connection, schema: str | None = None, **kw: Any
