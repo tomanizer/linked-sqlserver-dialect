@@ -4,9 +4,9 @@ import os
 from contextlib import ExitStack
 
 import pytest
-from sqlalchemy import create_engine, inspect, text
+from sqlalchemy import MetaData, Table, create_engine, event, inspect, text
 from sqlalchemy.engine import make_url
-from sqlalchemy.exc import InvalidRequestError
+from sqlalchemy.exc import InvalidRequestError, SAWarning
 
 import linked_sqlserver_dialect  # noqa: F401  Register the checkout's dialect.
 
@@ -107,3 +107,34 @@ def test_ambiguous_table(inspectors):
     for lookup in (inspector.get_multi_columns, inspector.get_multi_pk_constraint):
         with pytest.raises(InvalidRequestError, match="Ambiguous linked object"):
             lookup(filter_names=[TABLE])
+
+
+@pytest.mark.parametrize("method", ["table", "metadata"])
+def test_linked_only_autoload(inspectors, method):
+    # Start tracing after host connection initialization and the host marker check.
+    inspector, _ = inspectors
+    connection = inspector.bind
+    statements = []
+
+    def record(conn, cursor, statement, parameters, context, executemany):
+        statements.append(statement)
+
+    event.listen(connection, "before_cursor_execute", record)
+    try:
+        metadata = MetaData()
+        with pytest.warns(SAWarning, match="foreign keys.*indexes"):
+            if method == "table":
+                table = Table(TABLE, metadata, schema="dbo", autoload_with=connection)
+            else:
+                metadata.reflect(connection, schema="dbo", only=[TABLE])
+                table = metadata.tables[f"dbo.{TABLE}"]
+    finally:
+        event.remove(connection, "before_cursor_execute", record)
+
+    assert statements
+    assert all("[LS_REMOTE].[RemoteDb].[INFORMATION_SCHEMA]." in sql for sql in statements)
+    assert table.c.keys() == ["id", "tenant_id", "remote_marker"]
+    assert table.primary_key.columns.keys() == ["tenant_id", "id"]
+    assert table.constraints == {table.primary_key}
+    assert not table.indexes
+    assert table.comment is None

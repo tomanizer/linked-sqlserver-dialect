@@ -81,10 +81,19 @@ but a `checkfirst` existence check can consult the linked database. SQLAlchemy
 2.1's `has_multi_table()` still uses host metadata
 ([#15](https://github.com/tomanizer/linked-sqlserver-dialect/issues/15)).
 
-Full `Table(..., autoload_with=engine)` is unsupported. It can combine linked
-columns and keys with host foreign key metadata. Linked foreign key and index
-reflection remain unsupported
-([#13](https://github.com/tomanizer/linked-sqlserver-dialect/issues/13)).
+### Partial autoload
+
+`Table(..., autoload_with=engine)` and `MetaData.reflect(bind=engine)` load
+linked columns and best-effort primary keys, including overrides. SQLAlchemy
+emits an `SAWarning` explaining which metadata is omitted. Empty foreign key,
+index and constraint collections do **not** establish that the remote object
+has none. Do not use this partial metadata to reconstruct a database schema.
+
+Direct Inspector requests for foreign keys, indexes, unique or check constraints,
+table comments or table options raise `NotImplementedError`, including their
+bulk forms. Schema, sequence, temporary object and materialized view listings
+and `has_schema()`, `has_index()` and `has_sequence()` are also unsupported.
+Ordinary queries against a reflected table still execute on the host.
 
 ## Choosing a schema
 
@@ -180,7 +189,8 @@ parameter selects **RemoteDb** through LS_REMOTE.
 
 Run once with `SQLAlchemy>=2.0,<2.1` and once with `SQLAlchemy>=2.1,<2.2`.
 The tests compare host and linked markers, ordered keys, view metadata,
-overrides and duplicate names across schemas. They set their own schema and
+overrides and duplicate names across schemas. They also trace autoload SQL
+after connection setup to detect host metadata reads. They set their own schema and
 key options. An unset `LINKED_MSSQL_URL` skips these tests. A supplied but
 invalid or unreachable URL fails setup. Keep this variable unset during
 ordinary offline runs. Follow the sandbox cleanup instructions when finished.

@@ -1,9 +1,9 @@
 # Public linked reflection trace
 
 The recording connection stops at the first host metadata query. Building the
-Engine directly excludes host connection initialization. The host's `widget`
-exposes `host_id`. The linked `dbo.widget` now has a composite key to check
-ordering, and `archive.widget` exposes a different marker.
+Engine directly excludes host connection initialization. The linked
+`dbo.widget` has a composite key to check ordering, and `archive.widget`
+exposes a different marker.
 
 ## Before and after [#7](https://github.com/tomanizer/linked-sqlserver-dialect/issues/7)
 
@@ -38,10 +38,45 @@ follow the same linked paths for the supported calls.
 - `has_table` includes tables and views. Bulk calls default to tables and can
   include views. Temporary objects and materialized views are unsupported.
   Requesting only those objects returns an empty mapping.
-- Full autoload remains unsupported. Foreign key reflection first reaches
-  host `INFORMATION_SCHEMA.REFERENTIAL_CONSTRAINTS` on 2.0 and host
-  `sys.objects` on 2.1. [#13](https://github.com/tomanizer/linked-sqlserver-dialect/issues/13)
-  tracks this and other unsupported paths.
+
+## Partial autoload after [#13](https://github.com/tomanizer/linked-sqlserver-dialect/issues/13)
+
+Before this fix, on Python 3.14.6 with SQLAlchemy 2.0.59 and 2.1.10, both
+`Table(..., autoload_with=connection)` and `MetaData.reflect(connection)`
+first reached the inherited foreign key lookup after loading linked columns
+and keys. The first host read was `INFORMATION_SCHEMA.REFERENTIAL_CONSTRAINTS`
+on 2.0 and `sys.objects` on 2.1. The inherited methods could then read the
+following host metadata.
+
+| Path | SQLAlchemy 2.0.59 | SQLAlchemy 2.1.10 |
+| --- | --- | --- |
+| Object matching | `INFORMATION_SCHEMA.TABLES` for empty results | `sys.objects` and `sys.schemas` before bulk lookups |
+| Foreign keys | `INFORMATION_SCHEMA.REFERENTIAL_CONSTRAINTS`, `KEY_COLUMN_USAGE` and `sys.*` index metadata | Same sources |
+| Indexes | `sys.indexes`, `sys.index_columns`, `sys.columns`, `sys.tables`, `sys.schemas` | Similar, using `sys.objects` in place of `sys.tables` |
+| Table comments | `fn_listextendedproperty` | `sys.extended_properties` joined to objects and schemas |
+| Unique constraints, check constraints and table options | Unsupported | Unsupported |
+
+The linked Inspector marks SQLAlchemy's internal `_get_reflection_info` batch
+so unsupported features contribute no entries. It emits an `SAWarning` for
+partial results. Direct requests for those features raise `NotImplementedError`
+without querying the host. Recheck this private hook on dependency upgrades.
+
+Both public paths now query only four-part linked `INFORMATION_SCHEMA` sources.
+For one table, Table uses `TABLES` and `COLUMNS`, then `TABLES` and a join of
+`TABLE_CONSTRAINTS` with `KEY_COLUMN_USAGE` for the primary key. MetaData
+also lists names from `TABLES` first, plus `VIEWS` when requested. Connection
+initialization and ordinary statements still run on the host.
+
+In the live HostDb and RemoteDb collision fixture, both calls returned
+`remote_marker` and the ordered key `(tenant_id, id)` for `dbo.reflection_probe`.
+The counts below exclude host connection setup. MetaData used
+`only=["reflection_probe"]`. Each cell shows total statements and how many
+read host metadata.
+
+| SQLAlchemy | Table before | MetaData before | Table after | MetaData after |
+| --- | --- | --- | --- | --- |
+| 2.0.59 | 10 (6 host) | 17 (6 host) | 4 (0 host) | 5 (0 host) |
+| 2.1.10 | 12 (8 host) | 16 (8 host) | 4 (0 host) | 5 (0 host) |
 
 ## Reproduce
 
@@ -52,11 +87,10 @@ for line in 2.0 2.1; do
     envdir=$(mktemp -d)
     python3 -m venv "$envdir"
     "$envdir/bin/python" -m pip install -e '.[dev]' "SQLAlchemy==$line.*"
-    "$envdir/bin/python" -m pytest -qs -rx tests/test_public_reflection.py
+    "$envdir/bin/python" -m pytest -qs tests/test_public_reflection.py
 done
 ```
 
-Add `--runxfail` to surface the remaining host foreign key lookup as a
-failure. Only autoload has a strict expected failure. An earlier host query
-before linked columns and keys, an unexpected exception or a passing autoload
-test fails CI.
+For live collision coverage, follow the [sandbox instructions](../README.md#verify-reflection-against-the-sandbox).
+The integration tests first verify the host marker using ordinary SQL, then
+record every cursor statement during each public reflection operation.
