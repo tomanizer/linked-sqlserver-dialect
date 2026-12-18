@@ -1,6 +1,6 @@
 # Public linked reflection trace
 
-The recording connection stops at the first host metadata query. Building the
+The recording connection in `test_public_reflection.py` stops at the first host metadata query. Building the
 Engine directly excludes host connection initialization. The linked
 `dbo.widget` has a composite key to check ordering, and `archive.widget`
 exposes a different marker.
@@ -22,7 +22,7 @@ follow the same linked paths for the supported calls.
 | Inspector.has_table | host INFORMATION_SCHEMA.TABLES | host sys.objects | remote TABLES |
 | Table autoload | remote columns and key, then host foreign keys | host sys.objects | remote columns and key, then host foreign keys |
 
-## Lookup behavior
+## Column and primary key lookups
 
 - Bulk result keys keep the schema passed to Inspector, including `None`.
   The lookup uses the explicit schema, then the configured default. Without
@@ -35,9 +35,32 @@ follow the same linked paths for the supported calls.
 - Missing objects are omitted even with a key override or `ANY` kind and scope.
   Column results omit objects with no visible columns. A visible object without
   a primary key gets an empty key unless overridden.
-- `has_table` includes tables and views. Bulk calls default to tables and can
+- Bulk column and key calls default to tables and can
   include views. Temporary objects and materialized views are unsupported.
   Requesting only those objects returns an empty mapping.
+
+## Existence and DDL after [#15](https://github.com/tomanizer/linked-sqlserver-dialect/issues/15)
+
+Use `Inspector.has_table` or, on 2.1, `Inspector.has_multi_table` to check
+linked tables and views. Both use the same schema and ambiguity rules as
+column lookup. The latter runs one bound linked `TABLES` query per distinct
+name and returns `{(requested_schema, requested_name): bool}`. Missing names
+map to `False`. An empty request returns `{}` without querying the catalog.
+
+The recording connection in `test_existence.py` simulates a host with only
+`dbo.host_only` and a linked catalog containing `archive.linked_only`. Its
+linked default schema is `archive`. It captures planned DDL without executing it.
+
+| Call | SQLAlchemy 2.0.59 | SQLAlchemy 2.1.10 |
+| --- | --- | --- |
+| Inspector.has_table | Linked TABLES | Linked TABLES |
+| Inspector.has_multi_table | Unavailable | Previously host sys.objects, now linked TABLES |
+| MetaData.create_all and drop_all with checkfirst | Previously linked TABLES, now host INFORMATION_SCHEMA.TABLES | Host sys.objects and sys.schemas |
+
+On 2.0 the old check planned to create `host_only` and drop `linked_only`.
+Both clients now plan to create `linked_only` on the host and drop `host_only`.
+The linked Inspector handles reflection while the inherited MSSQL dialect
+handles DDL checks against the host. Recheck this separation on upgrades.
 
 ## Partial autoload after [#13](https://github.com/tomanizer/linked-sqlserver-dialect/issues/13)
 
@@ -87,7 +110,7 @@ for line in 2.0 2.1; do
     envdir=$(mktemp -d)
     python3 -m venv "$envdir"
     "$envdir/bin/python" -m pip install -e '.[dev]' "SQLAlchemy==$line.*"
-    "$envdir/bin/python" -m pytest -qs tests/test_public_reflection.py
+    "$envdir/bin/python" -m pytest -qs tests/test_public_reflection.py tests/test_existence.py
 done
 ```
 

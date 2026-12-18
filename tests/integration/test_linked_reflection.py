@@ -4,7 +4,7 @@ import os
 from contextlib import ExitStack
 
 import pytest
-from sqlalchemy import MetaData, Table, create_engine, event, inspect, text
+from sqlalchemy import Inspector, MetaData, Table, create_engine, event, inspect, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import InvalidRequestError, SAWarning
 
@@ -91,6 +91,41 @@ def test_remote_view(inspectors):
     assert inspector.get_view_definition(VIEW) == expected
 
 
+@pytest.fixture
+def linked_statements(inspectors):
+    inspector, _ = inspectors
+    connection = inspector.bind
+    statements = []
+
+    def record(conn, cursor, statement, parameters, context, executemany):
+        statements.append(statement)
+
+    event.listen(connection, "before_cursor_execute", record)
+    try:
+        yield statements
+    finally:
+        event.remove(connection, "before_cursor_execute", record)
+
+
+def test_linked_existence(inspectors, linked_statements):
+    inspector, _ = inspectors
+    assert inspector.has_table(TABLE, schema="archive")
+    assert inspector.has_table(VIEW, schema="dbo")
+    assert not inspector.has_table("missing", schema="dbo")
+    if hasattr(Inspector, "has_multi_table"):
+        assert inspector.has_multi_table([TABLE, VIEW], schema="archive") == {
+            ("archive", TABLE): True, ("archive", VIEW): False
+        }
+        assert inspector.has_multi_table([VIEW, "missing"], schema="dbo") == {
+            ("dbo", VIEW): True, ("dbo", "missing"): False
+        }
+        with pytest.raises(InvalidRequestError, match="Ambiguous linked object"):
+            inspector.has_multi_table([TABLE])
+    assert linked_statements
+    source = "[LS_REMOTE].[RemoteDb].[INFORMATION_SCHEMA].[TABLES]"
+    assert all(source in sql for sql in linked_statements)
+
+
 def test_override_with_default_schema(inspectors):
     _, inspector = inspectors
     expected = {"name": None, "constrained_columns": ["remote_marker"]}
@@ -110,29 +145,20 @@ def test_ambiguous_table(inspectors):
 
 
 @pytest.mark.parametrize("method", ["table", "metadata"])
-def test_linked_only_autoload(inspectors, method):
+def test_linked_only_autoload(inspectors, linked_statements, method):
     # Start tracing after host connection initialization and the host marker check.
     inspector, _ = inspectors
     connection = inspector.bind
-    statements = []
+    metadata = MetaData()
+    with pytest.warns(SAWarning, match="foreign keys.*indexes"):
+        if method == "table":
+            table = Table(TABLE, metadata, schema="dbo", autoload_with=connection)
+        else:
+            metadata.reflect(connection, schema="dbo", only=[TABLE])
+            table = metadata.tables[f"dbo.{TABLE}"]
 
-    def record(conn, cursor, statement, parameters, context, executemany):
-        statements.append(statement)
-
-    event.listen(connection, "before_cursor_execute", record)
-    try:
-        metadata = MetaData()
-        with pytest.warns(SAWarning, match="foreign keys.*indexes"):
-            if method == "table":
-                table = Table(TABLE, metadata, schema="dbo", autoload_with=connection)
-            else:
-                metadata.reflect(connection, schema="dbo", only=[TABLE])
-                table = metadata.tables[f"dbo.{TABLE}"]
-    finally:
-        event.remove(connection, "before_cursor_execute", record)
-
-    assert statements
-    assert all("[LS_REMOTE].[RemoteDb].[INFORMATION_SCHEMA]." in sql for sql in statements)
+    assert linked_statements
+    assert all("[LS_REMOTE].[RemoteDb].[INFORMATION_SCHEMA]." in sql for sql in linked_statements)
     assert table.c.keys() == ["id", "tenant_id", "remote_marker"]
     assert table.primary_key.columns.keys() == ["tenant_id", "id"]
     assert table.constraints == {table.primary_key}
