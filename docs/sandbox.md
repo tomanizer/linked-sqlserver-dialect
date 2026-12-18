@@ -42,3 +42,18 @@ After recording results, remove only this disposable project in the same shell.
 docker compose -p "${COMPOSE_PROJECT_NAME:?}" down
 unset COMPOSE_PROJECT_NAME
 ```
+
+## GitHub Actions
+
+Pull requests and pushes to main run separate integration jobs for SQLAlchemy
+2.0 and 2.1 on Python 3.12. Each job uses a fresh Ubuntu runner with Microsoft
+ODBC Driver 18 and the same Compose pair, double initialization and sqlcmd
+check shown above. It reads the disposable sql1 password from the container,
+masks it and the connection URL, and sets `LINKED_MSSQL_URL` only in the test
+process. No repository secrets are needed.
+
+The job runs `python -m pytest -q tests/integration` against HostDb on
+127.0.0.1 port 14331 with linked_server=LS_REMOTE and database=RemoteDb.
+A setup error, timeout, test failure, empty suite or any skipped integration
+test fails the job. Cleanup runs even after failures. The separate unit and
+build matrix keeps the default opt-in behavior, so skips there are expected.

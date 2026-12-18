@@ -5,6 +5,9 @@ on:
   push:
     branches: ["main"]
 
+permissions:
+  contents: read
+
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -15,6 +18,8 @@ jobs:
         sqlalchemy-version: ["2.0", "2.1"]
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
@@ -27,4 +32,76 @@ jobs:
       - name: Build
         run: python -m build
 
+  integration:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        sqlalchemy-version: ["2.0", "2.1"]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install host ODBC driver and dependencies
+        timeout-minutes: 7
+        run: |
+          curl -fsSL https://packages.microsoft.com/config/ubuntu/24.04/packages-microsoft-prod.deb -o "$RUNNER_TEMP/microsoft.deb"
+          sudo dpkg -i "$RUNNER_TEMP/microsoft.deb"
+          sudo apt-get update
+          sudo ACCEPT_EULA=Y apt-get install -y msodbcsql18 unixodbc
+          python -m pip install -e ".[dev]" "SQLAlchemy==${{ matrix.sqlalchemy-version }}.*"
+      - name: Start SQL Server pair and seed twice
+        timeout-minutes: 9
+        run: |
+          docker compose up -d --wait --wait-timeout 240 sql1 sql2
+          docker compose run --rm --no-deps init
+          docker compose run --rm --no-deps init
+      - name: Verify linked fixture from HostDb
+        timeout-minutes: 2
+        run: |
+          docker compose exec -T sql1 bash -c \
+            'SQLCMDPASSWORD="$MSSQL_SA_PASSWORD" /opt/mssql-tools18/bin/sqlcmd -b -C -S localhost -U sa' \
+            < scripts/check_fixture.sql
+      - name: Require live integration tests with no skips
+        timeout-minutes: 4
+        shell: python
+        run: |
+          import os
+          import subprocess
+          import xml.etree.ElementTree as ET
+          from urllib.parse import quote
 
+          import pytest
+
+          password = subprocess.check_output(
+              ["docker", "compose", "exec", "-T", "sql1", "printenv", "MSSQL_SA_PASSWORD"],
+              text=True,
+          ).strip()
+          if not password:
+              raise SystemExit("Missing sandbox password")
+          url = (
+              f"linked_mssql+pyodbc://sa:{quote(password, safe='')}@127.0.0.1:14331/HostDb"
+              "?driver=ODBC+Driver+18+for+SQL+Server&TrustServerCertificate=yes"
+              "&linked_server=LS_REMOTE&database=RemoteDb"
+          )
+          print(f"::add-mask::{password}", flush=True)
+          print(f"::add-mask::{url}", flush=True)
+          os.environ["LINKED_MSSQL_URL"] = url
+          report = os.path.join(os.environ["RUNNER_TEMP"], "integration.xml")
+          result = pytest.main([
+              "-q", "--tb=no", "--show-capture=no", "--disable-warnings",
+              f"--junitxml={report}", "tests/integration",
+          ])
+          if result:
+              raise SystemExit(result)
+          cases = ET.parse(report).findall(".//testcase")
+          if not cases or any(case.find("skipped") is not None for case in cases):
+              raise SystemExit("Expected a nonempty integration suite with no skips")
+      - name: Tear down sandbox
+        if: always()
+        timeout-minutes: 2
+        run: docker compose down --volumes --remove-orphans
