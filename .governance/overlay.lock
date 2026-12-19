@@ -1,0 +1,22 @@
+{
+  "overlay_version": "0.1.0",
+  "managed": {
+    ".claude/agents/independent-reviewer.md": "9d501d2b86ecca202f35db77bf71947e638bb91035b96ad8997052b534c98f53",
+    ".claude/hooks/create-agent-worktree.py": "359fe5ea452cadb7aba626de1a6455bf61a8e15d903e6483fb32f2cb383637ad",
+    ".claude/hooks/cwd-watchdog.py": "3410540e1bd490a351ecb07617c8f8ba152b7445502263fe4f61405673243b4c",
+    ".claude/hooks/policy_paths.py": "18f433baa3808d3d1ae5398a29ee195011f141245d2741583898289e5e51f70d",
+    ".claude/hooks/protect-main-worktree.py": "be25212e51f02ce034392dce7bfe7ddef6fb1b53bd3dccea50c91fe675dbb8fb",
+    ".githooks/pre-commit": "284f75bb6a1320dc5b5cdb909e9b9f38f172e295036d8ada5dd3c2b774d5068b",
+    ".githooks/pre-push": "21e965fd6c9ac8b2705072981878b51eb4effdc26dfbd02721abd5bc4b76d6da",
+    ".github/workflows/review-record.yml": "a0e3db254c3f87f375b87bb9bd46cdea9dee2ebe09555ea7936e0adaeb6dbd3c",
+    ".governance/AGENT_WORKTREE_POLICY.md": "6a463291775a48597614b66cdec11d6cb123d66e864d0c4b8420c79879c405e7",
+    ".governance/agent_worktree.py": "e07170ae8d8bcbf1277eb7f4425a816bcba8555d5feb4be0e3bdedd0bb34cebe",
+    ".governance/check_push_after_merge.py": "e7cb45cb7c48f3cfbd350a6662be2715a85095a0fa05f867627efe22b519d4a4",
+    ".governance/check_review_record.py": "975d723dbb190167689180434daaaeeb22b003d9b23f76f988cb4232fd913914",
+    ".governance/events.py": "b6578e7ae81dc71f0e332f2b1bde862a7539dba3424739ddb57457cddd63157a"
+  },
+  "seeded": [
+    ".governance/config.json",
+    ".governance/decisions/0001-material-change-policy.md"
+  ]
+}

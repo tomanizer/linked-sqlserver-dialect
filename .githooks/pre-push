@@ -1,0 +1,38 @@
+#!/bin/sh
+# Governance overlay: refuse pushes from the protected clone, pushes to the main
+# branch, and pushes to a branch whose pull request has already merged.
+set -eu
+
+set -- ${PYTHON_BIN:-python3}
+if ! command -v "$1" >/dev/null 2>&1; then
+  echo "error: PYTHON_BIN command is required for the pre-push hook" >&2
+  exit 1
+fi
+
+"$@" .governance/agent_worktree.py guard --quiet --hook pre-push
+
+main_branch=$("$@" -c 'import json,sys
+try:
+    print(json.load(open(".governance/config.json")).get("main_branch") or "main")
+except Exception:
+    print("main")')
+zero_sha=0000000000000000000000000000000000000000
+
+while read local_ref local_sha remote_ref _remote_sha
+do
+  if [ "$remote_ref" = "refs/heads/$main_branch" ] || [ "$local_ref" = "refs/heads/$main_branch" ]; then
+    "$@" .governance/events.py push-main-block "ref=$remote_ref"
+    echo "error: pushing $main_branch is blocked by the agent worktree policy;" >&2
+    echo "push your agent branch and open a pull request instead" >&2
+    exit 1
+  fi
+
+  case "$remote_ref" in
+    refs/heads/*)
+      # Commits pushed to a branch whose PR already merged never reach main.
+      if [ "$local_sha" != "$zero_sha" ]; then
+        "$@" .governance/check_push_after_merge.py "${remote_ref#refs/heads/}" </dev/null
+      fi
+      ;;
+  esac
+done
