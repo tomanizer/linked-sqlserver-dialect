@@ -1,0 +1,47 @@
+name: Review record
+
+# Governance overlay. Every pull request except Dependabot's declares its risk
+# tier by ticking one box in the description's Risk section. A material change
+# also names its ADR and merges only after an independent review of its exact
+# head commit. When author, reviewer and merger act as one GitHub account,
+# GitHub cannot require that approval; this job reads the tier, the ADR and the
+# reviewer's verdict from the pull request description
+# (.governance/check_review_record.py).
+#
+# The check blocks a merge only once a branch ruleset requires it. Until then
+# it reports.
+#
+# The job condition only saves runner minutes; the script decides. A Dependabot
+# PR and a PR whose description ticks "Non-material" but not "Material change"
+# skip the job; the script reads the boxes by the same text and passes them too.
+# GitHub counts a job skipped by its condition as passing. A draft skips the job
+# until it is marked ready. The job runs again on each edit, because the tier
+# and the verdict are usually written after the last push.
+on:
+  pull_request:
+    types: [opened, reopened, ready_for_review, synchronize, edited]
+
+permissions:
+  contents: read
+
+jobs:
+  review-record:
+    if: >-
+      ${{ !github.event.pull_request.draft
+      && github.event.pull_request.user.login != 'dependabot[bot]'
+      && (contains(github.event.pull_request.body, '[x] Material change')
+      || !contains(github.event.pull_request.body, '[x] Non-material')) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    concurrency:
+      group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+      cancel-in-progress: true
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .governance
+          persist-credentials: false
+
+      - name: Check the risk tier, ADR and independent review record
+        run: python3 .governance/check_review_record.py

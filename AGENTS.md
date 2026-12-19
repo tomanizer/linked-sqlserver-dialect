@@ -14,15 +14,22 @@ claim labels. Match the issue ID, run ID and base SHA to the dispatch. Check ope
 PRs and worktrees for an existing attempt before starting. If another run owns
 the task, stop. Never assume an old branch is abandoned.
 
-Use one clean worktree per issue. From a checkout with the agreed base fetched,
-run the following with ISSUE and BASE set to the issue number and full commit SHA.
+Use one clean worktree per issue, created by the worktree tool and never in the
+protected main checkout. The [worktree policy](.governance/AGENT_WORKTREE_POLICY.md)
+explains the rules and what the hooks refuse. Once per clone, run
+`python3 .governance/agent_worktree.py install-hooks`. Then, from a checkout
+with the agreed base fetched, run the following with ISSUE and BASE set to the
+issue number and full commit SHA.
 
 ```sh
-git worktree add -b "agent/${ISSUE:?}" "../linked-issue-$ISSUE" "${BASE:?}"
-cd "../linked-issue-$ISSUE"
+python3 .governance/agent_worktree.py ensure --agent agent --base "${BASE:?}" "${ISSUE:?}"
+cd "../linked-sqlserver-dialect-worktrees/agent/$ISSUE"
 python3 -m venv .venv
 .venv/bin/python -m pip install -e '.[dev]'
 ```
+
+This creates branch `agent/$ISSUE`, or reuses it only if it already contains
+BASE.
 
 ## Implement and verify
 
@@ -47,7 +54,13 @@ git diff --check
 ## Hand off
 
 One issue per PR. Include the reproducer, evidence for every acceptance criterion,
-remaining risks and a closing reference. With publication permission, push only
+remaining risks and a closing reference. Tick one Risk box in the PR template.
+For a material change, as defined in the
+[material-change policy](.governance/decisions/0001-material-change-policy.md),
+add or update an ADR in `.governance/decisions/` and name it on the `ADR:` line.
+Then have the `independent-reviewer` agent review the head commit and paste its
+`REVIEWED_SHA` and `VERDICT` lines. The `review-record` check reads them, and a
+new push needs a new verdict. With publication permission, push only
 your issue branch and open a draft PR. Otherwise leave a local commit and PR draft.
 Check CI and review threads on the latest commit. Resolve verified addressed or
 obsolete threads when authorized. Explain any remaining objections.

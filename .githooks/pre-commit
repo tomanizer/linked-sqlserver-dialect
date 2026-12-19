@@ -1,0 +1,11 @@
+#!/bin/sh
+# Governance overlay: refuse commits in the protected main clone or on the main branch.
+set -eu
+
+set -- ${PYTHON_BIN:-python3}
+if ! command -v "$1" >/dev/null 2>&1; then
+  echo "error: PYTHON_BIN command is required for the pre-commit hook" >&2
+  exit 1
+fi
+
+"$@" .governance/agent_worktree.py guard --quiet --hook pre-commit
