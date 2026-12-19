@@ -23,13 +23,17 @@ issue number and full commit SHA.
 
 ```sh
 python3 .governance/agent_worktree.py ensure --agent agent --base "${BASE:?}" "${ISSUE:?}"
-cd "../linked-sqlserver-dialect-worktrees/agent/$ISSUE"
+```
+
+This creates branch `agent/$ISSUE` in
+`../linked-sqlserver-dialect-worktrees/agent/$ISSUE`, or reuses it only if it
+already contains BASE. Change to the absolute path on the printed `next: cd`
+line, and only then set up the environment there:
+
+```sh
 python3 -m venv .venv
 .venv/bin/python -m pip install -e '.[dev]'
 ```
-
-This creates branch `agent/$ISSUE`, or reuses it only if it already contains
-BASE.
 
 ## Implement and verify
 

@@ -38,14 +38,17 @@ A material change needs:
 3. **An independent review of the exact head commit.** An agent or person who
    wrote none of the change reviews the head commit and returns
    `REVIEWED_SHA: <sha>` and `VERDICT: PASS`. The `independent-reviewer`
-   Claude agent does this with read-only tools. A new push needs a new verdict.
+   Claude agent does this. It is instructed to edit and push nothing; its
+   independence rests on those instructions and on having written none of
+   the change. A new push needs a new verdict.
 
 The `review-record` check enforces the tier, the `ADR:` line and the verdict.
 
 ### Not material
 
-Refactoring, tests, documentation, formatting, CI and performance work are
-non-material when observable behaviour stays the same. Benchmarks, the SQL
+Refactoring, tests, documentation, formatting and performance work are
+non-material when observable behaviour stays the same. CI work is non-material
+only when it does not change which checks run or what they require. Benchmarks, the SQL
 Server sandbox and test fixtures are non-material unless they change what CI
 requires. They still need
 proportionate checks and normal review.

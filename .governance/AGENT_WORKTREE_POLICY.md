@@ -38,7 +38,8 @@ python3 .governance/agent_worktree.py doctor
    A new branch starts from the remote main branch after a fast-forward of
    the protected clone. Pass `--base <commit>` to start from an agreed commit
    instead. An existing branch is reused only when it contains that base.
-2. `cd` to the printed path before you write any file.
+2. `cd` to the path on the printed `next: cd …` line before you write any
+   file. It is absolute, so it works wherever you ran `ensure`.
 3. Commit and push only the task branch, then open a pull request.
 4. Start a new task, not new commits, once the task's pull request has merged.
 
@@ -66,5 +67,7 @@ Each block, and each deliberate override, is appended to
 - `git commit --no-verify` and `git push --no-verify` skip the hooks and are
   **not** logged. Say in the PR when you used them.
 - Where no protected clone can be found, for example in a single cloud
-  checkout, the Claude hooks stay quiet. The Git hooks still refuse work on
-  the main branch.
+  checkout, the Claude hooks stay quiet. The Git hooks refuse every commit and
+  push until a protected clone is found: check out the main branch in one
+  worktree, or set `governance.agentMainClone` or
+  `GOVERNANCE_AGENT_MAIN_CLONE`.

@@ -422,6 +422,8 @@ def guard(args: argparse.Namespace) -> int:
                     )
 
     if failures:
+        if getattr(args, "silent", False):
+            return 1
         hook = getattr(args, "hook", None)
         if hook:
             events.record("guard-block", hook=hook, cwd=str(current), failures=failures)
@@ -452,10 +454,13 @@ def ensure(args: argparse.Namespace) -> int:
         raise AgentWorktreeError("ensure requires a task slug (for example: fix-reflection)")
 
     current = resolve_repo_root(Path.cwd())
+    # ensure only asks whether the current checkout already complies; a "no" is
+    # the normal case from the main clone, so the guard must not report it.
     guard_args = argparse.Namespace(
         main_clone=args.main_clone,
         worktree_root=args.worktree_root,
         quiet=getattr(args, "quiet", False),
+        silent=True,
     )
     agent = slugify(agent_raw, label="agent")
     task = slugify(task_source.split("/", 1)[-1], label="task")

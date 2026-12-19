@@ -43,7 +43,9 @@ NON_MATERIAL_BOX = "[x] Non-material"
 # Up to eight characters between the token and the commit admit Markdown such
 # as "**REVIEWED_SHA:** `abc1234`".
 REVIEWED = re.compile(r"[A-Z_]*REVIEWED_SHA\b\W{0,8}([0-9a-f]{7,40})\b")
-VERDICT_LINE = re.compile(r"^\W*VERDICT:")
+# A list number such as "2." may precede the verdict, as when a reviewer's
+# numbered report is pasted verbatim.
+VERDICT_LINE = re.compile(r"^\W*(?:\d+\.\s*)?\W*VERDICT:")
 ADR_LINE = re.compile(r"^[^\S\n]*[-*_>\s]*?ADR:[*_` \t]*([^\n]*?)[*_` \t]*$", re.MULTILINE)
 PASS = re.compile(r"\bPASS\b")
 NOT_PASS = re.compile(r"\bFINDINGS\b|changes required|\bFAIL", re.IGNORECASE)

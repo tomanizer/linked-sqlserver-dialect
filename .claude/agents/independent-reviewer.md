@@ -30,13 +30,20 @@ In particular:
 - Report concrete defects with a plausible path to a wrong result, a broken
   contract or a misleading document. Do not report style or speculation.
 
-Return:
+Return, starting with these three lines exactly as written, each on its own
+line, unnumbered and without backticks, so that they can be pasted into the PR
+description as they are:
 
-1. `REVIEWED_SHA: <HEAD_SHA>` and `BASE_SHA: <BASE_SHA>`.
-2. `VERDICT: PASS` or `VERDICT: FINDINGS`.
-3. For each finding: severity (blocking or not), file and line, what is wrong,
-   the execution path that shows it, and the smallest fix.
-4. What you did not check.
+```text
+REVIEWED_SHA: <HEAD_SHA>
+BASE_SHA: <BASE_SHA>
+VERDICT: PASS
+```
+
+Use `VERDICT: FINDINGS` instead when any finding should be fixed before merge.
+Then list, for each finding: severity (blocking or not), file and line, what
+is wrong, the execution path that shows it, and the smallest fix. End with
+what you did not check.
 
 The supervising session copies the `REVIEWED_SHA` and `VERDICT` lines into the
 PR description, where the `review-record` check reads them. For a correction
