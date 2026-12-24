@@ -30,11 +30,13 @@ Tracing after connection setup found no host catalog reads during reflection.
 | Case-sensitive linked database | Pass for columns. Overrides fail, see below |
 | Linked server name containing a colon after a space | **Fail** |
 | Ordinary SQL, pool reuse and disposal | Pass, on the host |
-| Upgrade from 0.2.1 and rollback on SQLAlchemy 2.0.59 | Pass. Direct foreign key calls change from `NoSuchTableError` to `NotImplementedError` |
+| Upgrade from 0.2.1 and rollback on SQLAlchemy 2.0.59 | Pass. Direct foreign key calls now raise `NotImplementedError`. In 0.2.1 they looked for the table on the host and raised `NoSuchTableError` when it was absent |
 
-Column types matched SQLAlchemy's own dialect connected directly to the linked
-database, apart from the losses listed below. Time and date types keep their
-precision here, which the direct dialect drops.
+Compared with SQLAlchemy's own dialect connected directly to the linked
+database, base types, lengths and numeric precision matched. Linked reflection
+loses character collation and does not mark identity or computed columns. It
+reports `FLOAT(53)` as `FLOAT`, which is the same type. It keeps the precision of
+time and date types, which the direct dialect drops.
 
 ## Findings
 
@@ -42,8 +44,8 @@ precision here, which the direct dialect drops.
 | --- | --- |
 | A key override with a wrong or differently cased column leaves a partial key. An ORM could then load or delete the wrong rows | [#39](https://github.com/tomanizer/linked-sqlserver-dialect/issues/39) |
 | An override applies to both `Item` and `item` in a case-sensitive database, and editing a returned key changes the engine's setting | [#39](https://github.com/tomanizer/linked-sqlserver-dialect/issues/39) |
-| `connect_args` settings are ignored when the URL already sets a target, and a new connection undoes a runtime override | [#40](https://github.com/tomanizer/linked-sqlserver-dialect/issues/40) |
-| Column defaults are always `None` unless the linked login has VIEW DEFINITION. Long view definitions stop at 4,000 characters. Unknown types become `NullType` without a warning | [#41](https://github.com/tomanizer/linked-sqlserver-dialect/issues/41) |
+| `linked_server`, `database` and `schema` in `connect_args` are ignored when the URL already sets a target. A new connection undoes a runtime override if `connect_args` also has one for that table. A linked server name such as `LS :colon` fails | [#40](https://github.com/tomanizer/linked-sqlserver-dialect/issues/40) |
+| Column defaults are always `None` unless the linked login has VIEW DEFINITION. Long view definitions stop at 4,000 characters. Unknown types become `NullType` without a warning. Missing identity information makes an insert with an explicit id fail on a host table that has no identity column | [#41](https://github.com/tomanizer/linked-sqlserver-dialect/issues/41) |
 | `MetaData.reflect` on 10 tables sends 41 statements, about four per table, because SQLAlchemy passes every name as a filter | [#35](https://github.com/tomanizer/linked-sqlserver-dialect/issues/35) |
 
 Until these are fixed, spell override columns exactly as `get_columns()`
@@ -76,8 +78,8 @@ SQLAlchemy inserts the bracketed text as written. Never build it from user input
 This check only reads metadata, for one schema that you choose. Large schemas
 can take a while. Use a login you would normally use, on a non-production
 server if you can. Set `LINKED_MSSQL_URL` privately, including `linked_server`
-and `database`. Use a fresh environment with
-`pip install linked-sqlserver-dialect==0.3.0`.
+and `database`, and URL-encode any special characters in the password. Use a
+fresh environment with `pip install linked-sqlserver-dialect==0.3.0`.
 
 ```python
 import collections
@@ -87,19 +89,16 @@ import time
 import sqlalchemy as sa
 
 schema = "dbo"
-engine = sa.create_engine(os.environ["LINKED_MSSQL_URL"])
-sent = []
-with engine.connect() as conn:
+
+
+def check(conn):
+    sent = []
     sa.event.listen(conn, "before_cursor_execute", lambda *args: sent.append(args[2]))
     inspector = sa.inspect(conn)
     for method in ("get_multi_columns", "get_multi_pk_constraint"):
         sent.clear()
         start = time.perf_counter()
-        try:
-            found = getattr(inspector, method)(schema=schema)
-        except Exception as error:
-            print(method, "failed with", type(error).__name__)
-            continue
+        found = getattr(inspector, method)(schema=schema)
         print(method, len(found), "tables,", len(sent), "statements,",
               round(time.perf_counter() - start, 1), "seconds")
         if method == "get_multi_columns":
@@ -108,11 +107,19 @@ with engine.connect() as conn:
             print("columns with a default", sum(c["default"] is not None for c in columns))
         else:
             print("tables without a key", sum(not k["constrained_columns"] for k in found.values()))
+
+
 print("SQLAlchemy", sa.__version__)
+try:
+    with sa.create_engine(os.environ["LINKED_MSSQL_URL"]).connect() as conn:
+        check(conn)
+except Exception as error:
+    # The full message can contain the password, host, user or object names.
+    print("Failed with", type(error).__name__)
 ```
 
-The output contains counts and type names, and no credentials or object names.
-Review it, then open an issue with:
+The script prints counts, type names and the class of any error. It does not
+print credentials or object names. Review the output, then open an issue with:
 
 - the output, plus your Python, ODBC driver and SQL Server versions
 - whether the linked login has VIEW DEFINITION, if you know
@@ -120,7 +127,8 @@ Review it, then open an issue with:
 - which missing metadata matters most to you: foreign keys, indexes, unique
   constraints, defaults or identity columns
 
-Do not post connection URLs, driver error text or schema details in public.
+Do not post connection URLs, tracebacks, driver error text or schema details in
+public.
 
 ## Not covered
 
