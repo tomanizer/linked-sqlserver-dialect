@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### Added
+
+- `SAWarning` for each column whose type is not recognized and becomes
+  `NullType`, such as `geography`.
+- `SAWarning` when `get_view_definition()` returns text that reached the
+  4,000-character limit of INFORMATION_SCHEMA and may be cut off. The text is
+  unchanged. **If you turn warnings into errors, both now stop the call.** See
+  [how to allow unknown types](README.md#metadata-that-is-hidden-missing-or-cut-off).
+- README sections on hidden defaults and other missing metadata, on inserting
+  explicit ids with `autoincrement=False`, on constructs targeted at `mssql` and on
+  selecting linked rows.
+
 ### Fixed
 
 - `Table` and `MetaData` autoload no longer shorten a primary key when one of

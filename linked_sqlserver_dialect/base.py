@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+import sys
 import threading
 import warnings
 from collections import defaultdict
@@ -29,6 +30,20 @@ _MISSING_TARGET = (
     "With a custom creator or pool, use the URL."
 )
 _NAME_SETTINGS = ("linked_server", "database", "schema")
+_VIEW_DEFINITION_LIMIT = 4000  # INFORMATION_SCHEMA.VIEWS converts to nvarchar(4000).
+
+
+def _warn(message: str) -> None:
+    """Warn at the first line outside SQLAlchemy and this package, usually the user's."""
+    level = 2
+    frame = sys._getframe(1)
+    while frame is not None:
+        package = frame.f_globals.get("__name__", "").partition(".")[0]
+        if package not in ("sqlalchemy", __package__):
+            break
+        level += 1
+        frame = frame.f_back
+    warnings.warn(message, SAWarning, stacklevel=level)
 
 
 def _take_settings(options: dict[str, Any]) -> dict[str, Any]:
@@ -444,7 +459,8 @@ class LinkedMSDialect(MSDialect_pyodbc):
                 grouped[name].append(row)
         for name in objects:
             if name in grouped:
-                yield (schema, name), self._columns_from_rows(grouped[name])
+                columns = self._columns_from_rows(grouped[name], objects[name], name)
+                yield (schema, name), columns
 
     def get_multi_pk_constraint(
         self, connection: Connection, schema: str | None = None, **kw: Any
@@ -534,7 +550,8 @@ class LinkedMSDialect(MSDialect_pyodbc):
         Best-effort view definition lookup via INFORMATION_SCHEMA.VIEWS.
 
         On SQL Server this may return NULL or raise if the user lacks VIEW
-        DEFINITION permissions on the remote objects.
+        DEFINITION permissions on the remote objects. INFORMATION_SCHEMA keeps
+        only the first 4,000 characters, so a text of that length warns.
         """
         cfg = self._require_cfg()
         try:
@@ -563,6 +580,16 @@ class LinkedMSDialect(MSDialect_pyodbc):
         if row is None:
             return None
         (definition,) = row
+        # SQL Server counts UTF-16 code units and can cut a surrogate pair in half.
+        if (
+            definition is not None
+            and len(definition.encode("utf-16-le", "surrogatepass")) // 2 >= _VIEW_DEFINITION_LIMIT
+        ):
+            _warn(
+                f"The definition of linked view {f'{eff_schema}.{view_name}'!r} reached the "
+                f"{_VIEW_DEFINITION_LIMIT:,}-character limit of INFORMATION_SCHEMA "
+                "and may be cut off"
+            )
         return definition
 
     def get_pk_constraint(
@@ -671,7 +698,8 @@ class LinkedMSDialect(MSDialect_pyodbc):
         eff_schema = self._object_schema(connection, table_name, schema)
         if eff_schema is None:
             return []
-        return self._columns_from_rows(self._column_rows(connection, eff_schema, table_name))
+        rows = self._column_rows(connection, eff_schema, table_name)
+        return self._columns_from_rows(rows, eff_schema, table_name)
 
     def _column_rows(
         self, connection: Connection, schema: str | None, table_name: str | None = None
@@ -696,7 +724,7 @@ class LinkedMSDialect(MSDialect_pyodbc):
         stmt += " ORDER BY ORDINAL_POSITION"
         return connection.execute(text(stmt), params).mappings().all()
 
-    def _columns_from_rows(self, rows) -> list[dict[str, Any]]:
+    def _columns_from_rows(self, rows, schema: str, table_name: str) -> list[dict[str, Any]]:
         cols: list[dict[str, Any]] = []
         for row in rows:
             colname = row["COLUMN_NAME"]
@@ -715,6 +743,12 @@ class LinkedMSDialect(MSDialect_pyodbc):
                 num_scale=num_scale,
                 dt_prec=dt_prec,
             )
+            if coltype is sqltypes.NULLTYPE:
+                # A CLR type is named by its author, so repr() escapes the names.
+                _warn(
+                    f"Did not recognize type {dtype!r} of column {colname!r} "
+                    f"in linked object {f'{schema}.{table_name}'!r}"
+                )
 
             cols.append(
                 {

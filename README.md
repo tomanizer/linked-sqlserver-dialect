@@ -105,7 +105,7 @@ These Inspector methods query the linked database on SQLAlchemy 2.0 and 2.1.
 | Tables and views | `get_table_names()`, `get_view_names()`, `has_table()` (includes views) |
 | Columns | `get_columns()`, `get_multi_columns()` |
 | Primary keys | `get_pk_constraint()`, `get_multi_pk_constraint()` (best effort, with overrides) |
-| View text | `get_view_definition()` (best effort) |
+| View text | `get_view_definition()` (best effort, at most 4,000 characters) |
 
 On SQLAlchemy 2.1, `Inspector.has_multi_table(table_names, schema=None)`
 checks linked tables and views. It returns a boolean for each distinct
@@ -137,6 +137,99 @@ table comments or table options raise `NotImplementedError`, including their
 bulk forms. Schema, sequence, temporary object and materialized view listings
 and `has_schema()`, `has_index()` and `has_sequence()` are also unsupported.
 Ordinary queries against a reflected table still execute on the host.
+
+### Metadata that is hidden, missing or cut off
+
+| Metadata | What you get |
+| --- | --- |
+| Column defaults | `None` for **every** column if the linked login has SELECT but not VIEW DEFINITION. It looks the same as a column without a default |
+| Unknown types, such as `geography` and `hierarchyid` | `NullType`, with an `SAWarning` naming the type, column and object |
+| View text | At most the first 4,000 characters. An `SAWarning` says that text of that length may be cut off. A definition of exactly 4,000 characters warns too |
+| Identity columns | Not marked. See [the insert workaround](#insert-explicit-ids-on-the-host) |
+| Computed columns | Look like ordinary columns |
+| Collation | Not read, so character types have no `collation` |
+
+SQL Server counts most emoji and some rare characters as two, so Python's
+`len()` can be below 4,000 for text that was cut off. If the cut falls in the
+middle of such a character, pyodbc raises `UnicodeDecodeError` instead.
+
+The type warning also appears for a column that you define yourself in `Table()`.
+If you turn warnings into errors, both warnings stop the call. To allow
+unknown types, ignore that warning:
+
+```python
+import warnings
+
+from sqlalchemy.exc import SAWarning
+
+warnings.filterwarnings("ignore", "Did not recognize type", SAWarning)
+```
+
+### Insert explicit ids on the host
+
+SQLAlchemy assumes that a single integer key is an identity column. If you
+insert a row with an explicit id, it first sends `SET IDENTITY_INSERT ... ON`.
+On a host table without an identity column, SQL Server rejects that with error
+8106. Set `autoincrement=False` on the key to prevent it:
+
+```python
+from sqlalchemy import Column, Integer, MetaData, Table
+
+accounts = Table(
+    "accounts",
+    MetaData(),
+    Column("id", Integer, primary_key=True, autoincrement=False),
+    schema="sales",
+    autoload_with=engine,
+)
+```
+
+For `MetaData.reflect()`, use an event. List only tables whose host key is not an
+identity:
+
+```python
+from sqlalchemy import MetaData, event
+
+metadata = MetaData()
+
+
+@event.listens_for(metadata, "column_reflect")
+def no_identity(inspector, table, column_info):
+    if (table.name, column_info["name"]) == ("accounts", "id"):
+        column_info["autoincrement"] = False
+
+
+metadata.reflect(engine, schema="sales", only=["accounts"])
+```
+
+### Constructs targeted at `mssql`
+
+This dialect is named `linked_mssql`, so SQLAlchemy ignores constructs that name
+`mssql` as their dialect: `with_hint()`, `with_statement_hint()`, `with_variant()`,
+`execute_if()` and `@compiles`. Name `linked_mssql` too, for example
+`String().with_variant(Unicode(), "mssql", "linked_mssql")`. Index options such as
+`mssql_clustered=True` still work.
+
+### Select linked rows
+
+A statement against a reflected table reads the **host**, as described above. To
+read the linked rows, copy the table with a three-part schema and use an alias:
+
+```python
+from sqlalchemy import MetaData, Table, select
+
+orders = Table("orders", MetaData(), schema="sales", autoload_with=engine)
+remote = orders.to_metadata(
+    MetaData(), schema="[MyLinkedServer].[RemoteDb].sales"
+).alias("r")
+
+with engine.connect() as conn:
+    rows = conn.execute(select(remote.c.order_id)).all()
+```
+
+Without the alias, SQL Server rejects the column names with error 4104. The host
+still runs this statement and fetches the rows through the linked server.
+SQLAlchemy inserts the bracketed text as written, so never build it from user input.
 
 ## Choosing a schema
 
