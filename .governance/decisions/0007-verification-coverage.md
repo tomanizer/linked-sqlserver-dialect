@@ -21,7 +21,7 @@ commit SHAs. Date the changelog before freezing a release commit.
 
 CI runs two more offline jobs. SQL Server only accepts denials on these views
 in master, so the remote fixture creates a user there. The live suite needs a
-freshly initialized sandbox. The diagnostic is verified for Linux and macOS
+sandbox initialized with this fixture. The diagnostic is verified for Linux and macOS
 clients only. Windows formats chained errors differently and stays untested.
 Pinned actions need deliberate updates. The dependency range has no upper
 bound, which remains a maintainer decision.
