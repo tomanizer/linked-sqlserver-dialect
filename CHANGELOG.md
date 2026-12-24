@@ -18,7 +18,11 @@
   ignored when the URL sets a target. `connect_args` wins for each setting, and
   a target can be split between the two. **Before upgrading, check any engine
   that sets different values in both places, because it will read from the
-  `connect_args` target.** See [how settings combine](README.md#how-settings-combine).
+  `connect_args` target.** Look for wrappers that always pass every setting: an
+  explicit `None` or empty value now counts too. It clears a `schema` from the
+  URL, so reflection covers every visible schema. For the other two it makes the
+  target incomplete, which raises. See
+  [how settings combine](README.md#how-settings-combine).
 - `connect_args` settings apply once per engine, so `dispose()` and new
   connections no longer undo a runtime key override.
 - Linked server and database names can contain colons.
@@ -28,8 +32,9 @@
 - Settings that were silently ignored or garbled now raise. This covers linked
   settings without both `linked_server` and `database` (at the first connection,
   even for ordinary SQL), repeated URL parameters, names that are not strings,
-  `pk_overrides` entries without a table or columns, and values that a
-  `do_connect` listener changes after the first connection.
+  `pk_overrides` entries without a table or columns, `pk_overrides` values in
+  `connect_args` that are not a dict or string (even if empty, such as `[]`), and
+  values that a `do_connect` listener changes after the first connection.
 
 ## 0.3.0 (2026-12-24)
 
