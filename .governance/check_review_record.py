@@ -15,7 +15,8 @@ template writes, ignoring case: ``- [x] Non-material`` or ``- [x] Material
 change``. The same words in a sentence do not count. Text inside HTML comments
 does not count anywhere, because a reader of the pull request cannot see it. The
 check fails when it cannot tell where a comment ends, for example when a
-description quotes the opening characters.
+description quotes the opening characters, and when a comment holds a review
+record, because quoted markers can enclose a record that readers do see.
 
 A material change also names its ADR on a line ``ADR: <link or path>``. The line
 must contain the path of a file that exists in ``.governance/decisions/``.
@@ -112,12 +113,15 @@ def problems(body: str, head_sha: str, author: str = "") -> list[str]:
     if author == DEPENDABOT:
         return []
     opened = body.count("<!--")
-    body, closed = COMMENT.subn("", body)
-    if opened != closed:
+    comments = COMMENT.findall(body)
+    # Quoted markers can enclose visible text. Never skip a record between them.
+    if opened != len(comments) or any(map(REVIEWED.search, comments)):
         return [
-            "The PR description has an unclosed or quoted HTML comment marker, so the "
-            "check cannot tell which text is visible. Close the comment or reword it."
+            "The PR description has an unclosed or quoted HTML comment marker, or a review "
+            "record inside a comment, so the check cannot tell which text is visible. "
+            "Close or remove the comment, or reword it."
         ]
+    body = COMMENT.sub("", body)
     material, non_material = ticks(body, MATERIAL_BOX), ticks(body, NON_MATERIAL_BOX)
     if material and non_material:
         return ["Tick only one box in the Risk section of the PR description."]

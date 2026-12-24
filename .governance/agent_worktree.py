@@ -347,7 +347,7 @@ def create_worktree(args: argparse.Namespace) -> int:
     has_remote_branch = not has_local_branch and remote_branch_exists(main_clone, branch)
     remote_ref = f"refs/remotes/{REMOTE}/{branch}"
     if (
-        args.no_sync
+        (args.no_sync or base_sha is not None)
         and not has_local_branch
         and not has_remote_branch
         and git(["ls-remote", REMOTE, "HEAD"], main_clone, check=False).returncode != 0

@@ -89,6 +89,14 @@ def test_unclear_comments_are_refused(text):
     assert "comment" in problem
 
 
+@pytest.mark.parametrize("closer", ["`-->`", "a --> b"])
+def test_record_between_quoted_markers_is_refused(closer):
+    text = (f"REVIEWED_SHA: {HEAD}\nVERDICT: PASS\nThe marker `<!--` opens a comment\n"
+            f"REVIEWED_SHA: {HEAD}\nVERDICT: FINDINGS\n{closer}")
+    [problem] = record.problems(body(text), HEAD)
+    assert "comment" in problem
+
+
 @pytest.mark.parametrize("comment", ["<!-->", "<!--->", "<!-- x -->", "<!-- a\nb -->"])
 def test_complete_comments_end_where_github_ends_them(comment):
     passed = f"REVIEWED_SHA: {HEAD}\nVERDICT: PASS\n{comment}\n"
@@ -191,17 +199,22 @@ def test_hook_works_offline(clones):
     assert "could not fetch" in result.stderr
 
 
-def test_offline_reuses_a_known_task_branch(clones):
+@pytest.mark.parametrize("use_base", [False, True])
+def test_offline_reuses_a_known_task_branch(clones, use_base):
     main, other = clones
+    base = git(main, "rev-parse", "HEAD")
     git(other, "checkout", "-q", "-b", "claude/known")
     expected = commit(other, "work")
     git(other, "push", "-q", "origin", "claude/known")
     git(main, "fetch", "-q", "origin")
     git(main, "remote", "set-url", "origin", str(main.parent / "unreachable.git"))
-    result = run_hook(main, "known")
+    if use_base:
+        result = ensure(main, "--agent", "claude", "--base", base, "known")
+    else:
+        result = run_hook(main, "known")
     assert result.returncode == 0, result.stderr
     assert "last fetched" in result.stderr
-    assert git(result.stdout.strip(), "rev-parse", "HEAD") == expected
+    assert git(main.parent / "repo-worktrees/claude/known", "rev-parse", "HEAD") == expected
 
 
 def test_creation_and_edit_guard_agree_on_the_root(clones, monkeypatch, tmp_path):
