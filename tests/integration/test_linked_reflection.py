@@ -6,6 +6,7 @@ from contextlib import ExitStack
 import pytest
 from sqlalchemy import Inspector, MetaData, Table, create_engine, event, inspect, text
 from sqlalchemy.engine import make_url
+from sqlalchemy.engine.reflection import ObjectKind
 from sqlalchemy.exc import InvalidRequestError, SAWarning
 
 import linked_sqlserver_dialect  # noqa: F401  Register the checkout's dialect.
@@ -105,6 +106,20 @@ def linked_statements(inspectors):
         yield statements
     finally:
         event.remove(connection, "before_cursor_execute", record)
+
+
+def test_full_schema_table_and_view(inspectors, linked_statements):
+    inspector, _ = inspectors
+    columns = inspector.get_multi_columns(schema="dbo", kind=ObjectKind.ANY)
+    assert len(linked_statements) == 2
+    assert [col["name"] for col in columns["dbo", TABLE]] == ["id", "tenant_id", "remote_marker"]
+    assert [col["name"] for col in columns["dbo", VIEW]] == ["tenant_id", "id", "remote_marker"]
+
+    keys = inspector.get_multi_pk_constraint(schema="dbo", kind=ObjectKind.ANY)
+    assert len(linked_statements) == 4
+    assert all("[LS_REMOTE].[RemoteDb].[INFORMATION_SCHEMA]." in sql for sql in linked_statements)
+    assert keys["dbo", TABLE]["constrained_columns"] == ["tenant_id", "id"]
+    assert keys["dbo", VIEW] == {"name": None, "constrained_columns": []}
 
 
 def test_linked_existence(inspectors, linked_statements):

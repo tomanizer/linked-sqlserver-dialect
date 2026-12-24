@@ -22,9 +22,9 @@ def test_public_inspector_counts(monkeypatch):
     cursor = Mock()
 
     def execute(sql, params):
+        assert params["schema"] == "bench_4"
+        names = ["item_001", "item_002", "item_003", "item_004"]
         if ".[TABLES]" in sql:
-            assert params["schema"] == "bench_4"
-            names = ["item_001", "item_002", "item_003", "item_004"]
             if "object_name" in params:
                 names = [params["object_name"]]
             if sql.startswith("SELECT TABLE_NAME"):
@@ -39,10 +39,18 @@ def test_public_inspector_counts(monkeypatch):
                       "IS_NULLABLE", "COLUMN_DEFAULT"]
             rows = [(col, "int", None, 10, 0, None, nullable, None) for col, nullable in
                     [("id", "NO"), ("tenant_id", "NO"), ("remote_marker", "YES")]]
+            if "table_name" not in params:
+                fields = ["TABLE_SCHEMA", "TABLE_NAME", *fields]
+                rows = [("bench_4", name, *row) for row in rows for name in names]
         else:
             assert ".[TABLE_CONSTRAINTS]" in sql and ".[KEY_COLUMN_USAGE]" in sql
             fields = ["COLUMN_NAME", "CONSTRAINT_NAME"]
-            rows = [(col, "PK_" + params["table_name"]) for col in ["tenant_id", "id"]]
+            cols = ["tenant_id", "id"]
+            if "table_name" in params:
+                rows = [(col, "PK_" + params["table_name"]) for col in cols]
+            else:
+                fields = ["TABLE_SCHEMA", "TABLE_NAME", *fields]
+                rows = [("bench_4", name, col, "PK_" + name) for col in cols for name in names]
         cursor.description = [(name, None, None, None, None, None, None) for name in fields]
         cursor.fetchall.return_value = rows
 
@@ -55,9 +63,9 @@ def test_public_inspector_counts(monkeypatch):
     with engine.connect() as connection:
         rows = bench.benchmark(connection, 2)
     assert [(tables, queries) for _, _, tables, queries, _ in rows] == [
-        (4, 1), (4, 5), (2, 4), (4, 5), (2, 4)
+        (4, 1), (4, 2), (2, 4), (4, 2), (2, 4)
     ]
-    assert cursor.execute.call_count == (1 + 5 + 4 + 5 + 4) * 3
+    assert cursor.execute.call_count == (1 + 2 + 4 + 2 + 4) * 3
 
 
 @pytest.mark.parametrize("sql", [
