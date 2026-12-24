@@ -8,7 +8,7 @@
     ".claude/hooks/protect-main-worktree.py": "be25212e51f02ce034392dce7bfe7ddef6fb1b53bd3dccea50c91fe675dbb8fb",
     ".githooks/pre-commit": "284f75bb6a1320dc5b5cdb909e9b9f38f172e295036d8ada5dd3c2b774d5068b",
     ".githooks/pre-push": "21e965fd6c9ac8b2705072981878b51eb4effdc26dfbd02721abd5bc4b76d6da",
-    ".github/workflows/review-record.yml": "248bde1650c800612b15d06cabe69394f9a880b90b1c283eb6fab31a6f7c90f1",
+    ".github/workflows/review-record.yml": "0d942a7824087194a7520e1ee7724de2a493a7370ad6780b7a7b292843deace1",
     ".governance/AGENT_WORKTREE_POLICY.md": "b2009e1f4a1fd38b54ef9c403c12eed8d936e6b8ac502d1dc2d1ff6eccfc6641",
     ".governance/agent_worktree.py": "e4839ef4a06ad394e201ea01f56da5f2787d21be524b7f08d8a1691684bd8ffb",
     ".governance/check_push_after_merge.py": "e7cb45cb7c48f3cfbd350a6662be2715a85095a0fa05f867627efe22b519d4a4",
