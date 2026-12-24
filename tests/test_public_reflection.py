@@ -61,20 +61,33 @@ def connection(monkeypatch, request):
                 and name == params.get("object_name", name).lower()
                 and kind == params.get("object_type", kind)
             ])
-        name = params["table_name"].lower()
-        kind, keys = remote[params["schema"], name]
+        bulk = "table_name" not in params
+        if bulk:
+            assert "TABLE_NAME = :table_name" not in sql
+            assert ("TABLE_SCHEMA = :schema" in sql) == ("schema" in params)
+            assert "TABLE_SCHEMA" in sql.split(" FROM ")[0]
+            assert "TABLE_NAME" in sql.split(" FROM ")[0]
+        matches = [
+            (owner, name, kind, keys)
+            for (owner, name), (kind, keys) in remote.items()
+            if owner == params.get("schema", owner)
+            and name == params.get("table_name", name).lower()
+        ]
         if ".[COLUMNS]" in sql:
+            assert "ORDER BY ORDINAL_POSITION" in sql
             return FakeResult(mappings=[dict(
+                TABLE_SCHEMA=owner, TABLE_NAME=name,
                 COLUMN_NAME=key, DATA_TYPE="int", CHARACTER_MAXIMUM_LENGTH=None,
                 NUMERIC_PRECISION=10, NUMERIC_SCALE=0, DATETIME_PRECISION=None,
                 IS_NULLABLE="NO", COLUMN_DEFAULT=None,
-            ) for key in keys])
+            ) for owner, name, _, keys in matches for key in keys])
         if ".[TABLE_CONSTRAINTS]" in sql:
-            assert name != "overridden"
+            assert bulk or params["table_name"] != "overridden"
             assert "ORDER BY kcu.ORDINAL_POSITION" in sql
-            if kind == "VIEW":
-                return FakeResult()
-            return FakeResult(rows=[(key, "remote_pk") for key in keys])
+            return FakeResult(rows=[
+                (owner, name, key, "remote_pk") if bulk else (key, "remote_pk")
+                for owner, name, kind, keys in matches if kind != "VIEW" for key in keys
+            ])
         raise AssertionError(sql)
 
     # Construct the Engine directly to exclude host initialization probes.
@@ -262,3 +275,19 @@ def test_autoload_ambiguous(connection):
 def test_autoload_missing(connection):
     with pytest.raises(sa.exc.NoSuchTableError):
         sa.Table("missing", sa.MetaData(), autoload_with=connection)
+
+
+@pytest.mark.parametrize("method", BULK)
+@pytest.mark.parametrize("filter_names", [None, []])
+def test_unfiltered_statement_budget(connection, method, filter_names):
+    result = getattr(sa.inspect(connection), method)(filter_names=filter_names)
+    assert len(connection.info["calls"]) == 2
+    if method == "get_multi_columns":
+        assert set(result) == {(None, "widget"), (None, "overridden")}
+        assert [col["name"] for col in result[None, "widget"]] == ["tenant_id", "remote_id"]
+        assert [col["name"] for col in result[None, "overridden"]] == ["virtual_id"]
+    else:
+        assert set(result) == {(None, "widget"), (None, "overridden"), (None, "no_columns")}
+        assert result[None, "widget"] == {"name": "remote_pk", "constrained_columns": ["tenant_id", "remote_id"]}
+        assert result[None, "overridden"] == {"name": None, "constrained_columns": ["virtual_id"]}
+        assert result[None, "no_columns"] == {"name": None, "constrained_columns": []}

@@ -120,3 +120,40 @@ def test_other_discovery_denials_propagate(inspect_remote, method):
     inspector, _ = inspect_remote(programming_error())
     with pytest.raises(sa.exc.ProgrammingError):
         getattr(inspector, method)("item")
+
+
+def test_unfiltered_denial_preserves_other_keys_and_local_overrides(inspect_remote):
+    inventory = FakeResult(rows=[("a", "allowed"), ("b", "denied"), ("c", "override")])
+    inspector, execute = inspect_remote(
+        inventory, programming_error(), FakeResult(rows=[("id", "pk")]), programming_error(),
+        overrides={"c.override": ["local"]},
+    )
+    assert inspector.get_multi_pk_constraint() == {
+        (None, "allowed"): {"constrained_columns": ["id"], "name": "pk"},
+        (None, "denied"): EMPTY_PK,
+        (None, "override"): {"constrained_columns": ["local"], "name": None},
+    }
+    assert execute.call_count == 4
+
+
+def test_unfiltered_key_unexpected_error_propagates(inspect_remote):
+    inspector, _ = inspect_remote(
+        FakeResult(rows=[("dbo", "a"), ("dbo", "b")]), programming_error("unexpected")
+    )
+    with pytest.raises(sa.exc.ProgrammingError):
+        inspector.get_multi_pk_constraint()
+
+
+def test_unfiltered_keys_ignore_wrong_schema_and_partial_keys(inspect_remote):
+    inspector, execute = inspect_remote(
+        FakeResult(rows=[("a", "first"), ("b", "second")]),
+        FakeResult(rows=[
+            ("a", "first", "id", "pk"), ("a", "second", "wrong", "wrong_pk"),
+            ("a", "first", None, "pk"), ("b", "second", "right", None),
+        ]),
+    )
+    assert inspector.get_multi_pk_constraint() == {
+        (None, "first"): EMPTY_PK,
+        (None, "second"): {"constrained_columns": ["right"], "name": None},
+    }
+    assert execute.call_count == 2

@@ -15,8 +15,10 @@
   keys. Omitted constraints and indexes may exist on the linked server.
 - View and key queries now propagate unexpected errors. Missing metadata and
   recognized SQL Server permission denials retain best-effort results.
-- Bulk reflection can require a query per table. Filter by name when only a
-  few tables are needed. See the [local measurements](docs/benchmarks.md).
+- Full-schema column and primary-key reflection now use a discovery query
+  and at most one metadata query per call under normal permissions. A denied
+  key query falls back to individual lookups. Name filters retain targeted
+  queries. See the [local measurements](docs/benchmarks.md).
 
 ### Verification and packaging
 

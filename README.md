@@ -83,8 +83,9 @@ returns `{}`. Bulk column and key lookups default to tables. All bulk
 result keys keep the requested schema, including `None` when omitted.
 See the [reflection matrix](https://github.com/tomanizer/linked-sqlserver-dialect/blob/main/docs/reflection-matrix.md) for filtering, round
 trips and the tested versions. The [sandbox benchmark](https://github.com/tomanizer/linked-sqlserver-dialect/blob/main/docs/benchmarks.md)
-measured 101 statements for all columns of 100 tables, compared with four
-statements for two filtered names.
+measured two statements for all columns or all primary keys of 100 tables
+per call, compared with four for two filtered names. Specify a schema to
+limit the metadata read. Without one, a full lookup can span all visible schemas.
 
 **Ordinary SQL and DDL execute on the host.** The table existence checks for
 `create_all(checkfirst=True)` and `drop_all(checkfirst=True)` use the host
@@ -129,7 +130,8 @@ Name listings still span visible schemas when no schema is set.
   name anywhere in a key. A `NULL` constraint name alone leaves the columns intact.
 - These same empty results apply when SQL Server denies access during schema
   discovery or the final metadata read. For `get_multi_pk_constraint()`, denied
-  object discovery yields `{}`. A denied key read affects only that object's key.
+  object discovery yields `{}`. A denied batch key read falls back to individual
+  lookups so a denial affects only that object's key.
 
 The dialect recognizes a permission denial only when pyodbc reports the Microsoft
 ODBC Driver's SQL Server diagnostic with SQLSTATE `42000` and native error `229`

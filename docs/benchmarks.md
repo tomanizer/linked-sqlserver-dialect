@@ -1,9 +1,15 @@
 # Linked reflection benchmark
 
-In a local Docker run, reflecting all columns or all primary keys cost **101
-statements for 100 tables**. Each bulk call first discovers the tables and then
-reads metadata once per table. Filtering to the first and last table took four
-statements at both sizes because discovery also runs once per requested name.
+Reflecting all columns or all primary keys now takes **two statements per
+Inspector call** for both 10 and 100 tables in the sandbox. Before
+[#27](https://github.com/tomanizer/linked-sqlserver-dialect/issues/27), the
+same calls took 11 and 101 statements respectively. Each call still discovers
+objects first, then reads metadata in one batch for the selected schema.
+
+Filtering to the first and last table still takes four statements. Each name
+gets a targeted lookup under SQL Server's collation. Filtering can reduce
+returned data even when it takes more statements. A recognized permission
+denial on a batch key query triggers individual lookups, outside these counts.
 
 ## Local results
 
@@ -13,16 +19,16 @@ Microsoft ODBC Driver 18.06.0001 and SQL Server 16.0.4335.5.
 
 | Tables in schema | Inspector call | Tables returned | Statements | 2.0.59 ms | 2.1.10 ms |
 | ---: | --- | ---: | ---: | ---: | ---: |
-| 10 | get_table_names | 10 | 1 | 34.29 | 24.12 |
-| 10 | get_multi_columns | 10 | 11 | 274.01 | 311.82 |
-| 10 | get_multi_columns | 2 | 4 | 85.27 | 88.81 |
-| 10 | get_multi_pk_constraint | 10 | 11 | 823.21 | 316.57 |
-| 10 | get_multi_pk_constraint | 2 | 4 | 179.86 | 90.97 |
-| 100 | get_table_names | 100 | 1 | 49.52 | 23.09 |
-| 100 | get_multi_columns | 100 | 101 | 2890.09 | 3002.70 |
-| 100 | get_multi_columns | 2 | 4 | 77.64 | 70.26 |
-| 100 | get_multi_pk_constraint | 100 | 101 | 3332.88 | 4317.67 |
-| 100 | get_multi_pk_constraint | 2 | 4 | 114.17 | 320.45 |
+| 10 | get_table_names | 10 | 1 | 19.24 | 22.00 |
+| 10 | get_multi_columns | 10 | 2 | 110.31 | 204.83 |
+| 10 | get_multi_columns | 2 | 4 | 64.17 | 70.22 |
+| 10 | get_multi_pk_constraint | 10 | 2 | 56.28 | 54.87 |
+| 10 | get_multi_pk_constraint | 2 | 4 | 118.08 | 82.40 |
+| 100 | get_table_names | 100 | 1 | 25.66 | 79.51 |
+| 100 | get_multi_columns | 100 | 2 | 249.40 | 149.09 |
+| 100 | get_multi_columns | 2 | 4 | 102.46 | 64.15 |
+| 100 | get_multi_pk_constraint | 100 | 2 | 109.69 | 91.52 |
+| 100 | get_multi_pk_constraint | 2 | 4 | 204.51 | 68.38 |
 
 The script checks both inventories, column order and nullability, key names
 and key order before timing, then verifies each result again. It uses one

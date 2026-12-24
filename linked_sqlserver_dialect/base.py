@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import re
 import warnings
+from collections import defaultdict
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -323,10 +324,24 @@ class LinkedMSDialect(MSDialect_pyodbc):
     def get_multi_columns(
         self, connection: Connection, schema: str | None = None, **kw: Any
     ) -> Iterator[tuple[tuple[str | None, str], list[dict[str, Any]]]]:
-        for name, owner in self._linked_objects(connection, schema, **kw).items():
-            columns = self.get_columns(connection, name, schema=owner)
-            if columns:
-                yield (schema, name), columns
+        objects = self._linked_objects(connection, schema, **kw)
+        # Filtered keys can differ from the catalog spelling under SQL Server
+        # collation. Keep those reads targeted, including single-table autoload.
+        if kw.get("filter_names") or len(objects) < 2:
+            for name, owner in objects.items():
+                columns = self.get_columns(connection, name, schema=owner)
+                if columns:
+                    yield (schema, name), columns
+            return
+
+        grouped = defaultdict(list)
+        for row in self._column_rows(connection, self._effective_schema(schema)):
+            name = row["TABLE_NAME"]
+            if objects.get(name) == row["TABLE_SCHEMA"]:
+                grouped[name].append(row)
+        for name in objects:
+            if name in grouped:
+                yield (schema, name), self._columns_from_rows(grouped[name])
 
     def get_multi_pk_constraint(
         self, connection: Connection, schema: str | None = None, **kw: Any
@@ -337,6 +352,25 @@ class LinkedMSDialect(MSDialect_pyodbc):
             if not _metadata_permission_denied(error):
                 raise
             return
+        if not kw.get("filter_names") and len(objects) > 1:
+            overrides = {name: self._pk_override(owner, name) for name, owner in objects.items()}
+            grouped = defaultdict(list)
+            try:
+                if not all(overrides.values()):
+                    rows = self._pk_rows(connection, self._effective_schema(schema))
+                    for owner, name, column, constraint in rows:
+                        if objects.get(name) == owner:
+                            grouped[name].append((column, constraint))
+            except DBAPIError as error:
+                if not _metadata_permission_denied(error):
+                    raise
+                # Retry individually below so one denial cannot hide other keys.
+            else:
+                for name in objects:
+                    key = overrides[name] or self._pk_from_rows(grouped[name])
+                    yield (schema, name), key
+                return
+
         for name, owner in objects.items():
             yield (schema, name), self.get_pk_constraint(connection, name, schema=owner)
 
@@ -441,43 +475,57 @@ class LinkedMSDialect(MSDialect_pyodbc):
                 raise
             return {"constrained_columns": [], "name": None}
 
-        # 1) Overrides
-        if eff_schema is not None:
-            cols = self._pk_overrides.get((eff_schema.lower(), table_name.lower()))
-            if cols:
-                return {"constrained_columns": cols, "name": None}
-        cols = self._pk_overrides.get((None, table_name.lower()))
-        if cols:
-            return {"constrained_columns": cols, "name": None}
-
+        override = self._pk_override(eff_schema, table_name)
+        if override:
+            return override
         if eff_schema is None:
             return {"constrained_columns": [], "name": None}
 
-        # 2) INFORMATION_SCHEMA
+        try:
+            rows = self._pk_rows(connection, eff_schema, table_name)
+        except DBAPIError as error:
+            if not _metadata_permission_denied(error):
+                raise
+            return {"constrained_columns": [], "name": None}
+        return self._pk_from_rows(rows)
+
+    def _pk_override(self, schema: str | None, name: str) -> dict[str, Any] | None:
+        name = name.lower()
+        cols = self._pk_overrides.get((schema.lower(), name)) if schema is not None else None
+        cols = cols or self._pk_overrides.get((None, name))
+        if cols:
+            return {"constrained_columns": cols, "name": None}
+        return None
+
+    def _pk_rows(
+        self, connection: Connection, schema: str | None, table_name: str | None = None
+    ):
         cfg = self._require_cfg()
         tc = _info_schema_4part(cfg, "TABLE_CONSTRAINTS")
         kcu = _info_schema_4part(cfg, "KEY_COLUMN_USAGE")
 
+        identity = "tc.TABLE_SCHEMA, tc.TABLE_NAME, " if table_name is None else ""
         stmt = (
-            f"SELECT kcu.COLUMN_NAME, tc.CONSTRAINT_NAME "
+            f"SELECT {identity}kcu.COLUMN_NAME, tc.CONSTRAINT_NAME "
             f"FROM {tc} tc "
             f"JOIN {kcu} kcu "
             f"  ON tc.CONSTRAINT_NAME = kcu.CONSTRAINT_NAME "
             f" AND tc.TABLE_SCHEMA = kcu.TABLE_SCHEMA "
             f" AND tc.TABLE_NAME = kcu.TABLE_NAME "
             f"WHERE tc.CONSTRAINT_TYPE = 'PRIMARY KEY' "
-            f"  AND tc.TABLE_NAME = :table_name AND tc.TABLE_SCHEMA = :schema "
-            f"ORDER BY kcu.ORDINAL_POSITION"
         )
-        params = {"table_name": table_name, "schema": eff_schema}
+        params = {}
+        if table_name is not None:
+            stmt += "  AND tc.TABLE_NAME = :table_name"
+            params["table_name"] = table_name
+        if schema is not None:
+            stmt += " AND tc.TABLE_SCHEMA = :schema"
+            params["schema"] = schema
+        stmt += " ORDER BY kcu.ORDINAL_POSITION"
+        return connection.execute(text(stmt), params).all()
 
-        try:
-            rows = connection.execute(text(stmt), params).all()
-        except DBAPIError as error:
-            if not _metadata_permission_denied(error):
-                raise
-            return {"constrained_columns": [], "name": None}
-
+    @staticmethod
+    def _pk_from_rows(rows) -> dict[str, Any]:
         if not rows:
             return {"constrained_columns": [], "name": None}
 
@@ -495,26 +543,35 @@ class LinkedMSDialect(MSDialect_pyodbc):
         schema: str | None = None,
         **kw: Any,
     ) -> list[dict[str, Any]]:
-        cfg = self._require_cfg()
         eff_schema = self._object_schema(connection, table_name, schema)
         if eff_schema is None:
             return []
+        return self._columns_from_rows(self._column_rows(connection, eff_schema, table_name))
 
-        from_obj = _info_schema_4part(cfg, "COLUMNS")
+    def _column_rows(
+        self, connection: Connection, schema: str | None, table_name: str | None = None
+    ):
+        from_obj = _info_schema_4part(self._require_cfg(), "COLUMNS")
+        identity = "TABLE_SCHEMA, TABLE_NAME, " if table_name is None else ""
         stmt = (
-            f"SELECT "
-            f"COLUMN_NAME, DATA_TYPE, "
+            f"SELECT {identity}COLUMN_NAME, DATA_TYPE, "
             f"CHARACTER_MAXIMUM_LENGTH, NUMERIC_PRECISION, NUMERIC_SCALE, "
             f"DATETIME_PRECISION, "
             f"IS_NULLABLE, COLUMN_DEFAULT "
-            f"FROM {from_obj} "
-            f"WHERE TABLE_NAME = :table_name AND TABLE_SCHEMA = :schema "
-            f"ORDER BY ORDINAL_POSITION"
+            f"FROM {from_obj}"
         )
-        params = {"table_name": table_name, "schema": eff_schema}
+        params = {}
+        if table_name is not None:
+            stmt += " WHERE TABLE_NAME = :table_name"
+            params["table_name"] = table_name
+        if schema is not None:
+            stmt += " AND" if table_name is not None else " WHERE"
+            stmt += " TABLE_SCHEMA = :schema"
+            params["schema"] = schema
+        stmt += " ORDER BY ORDINAL_POSITION"
+        return connection.execute(text(stmt), params).mappings().all()
 
-        rows = connection.execute(text(stmt), params).mappings().all()
-
+    def _columns_from_rows(self, rows) -> list[dict[str, Any]]:
         cols: list[dict[str, Any]] = []
         for row in rows:
             colname = row["COLUMN_NAME"]

@@ -29,9 +29,14 @@ follow the same linked paths for the supported calls.
   either, duplicate names among matching objects raise `InvalidRequestError`.
 - Each distinct filtered name gets a bound linked `TABLES` lookup, so SQL
   Server matches names using its collation and Inspector keeps the caller's
-  spelling. An omitted or empty filter lists matching objects once. The
-  single-object methods then read metadata per match. Large filters can
-  therefore incur many round trips.
+  spelling. Each match uses a targeted metadata read unless its key is
+  overridden. Large filters can therefore incur many round trips.
+- An omitted or empty filter lists matching objects once. The next statement
+  reads columns or keys for the effective schema, or across visible schemas
+  when unqualified. Rows must match both the discovered schema and object.
+  With one match the read targets that object. With no matches or all keys
+  overridden, the metadata read is unnecessary. A recognized key permission
+  denial during a batch read triggers individual lookups to isolate denials.
 - Missing objects are omitted even with a key override or `ANY` kind and scope.
   Column results omit objects with no visible columns. A visible object without
   a primary key gets an empty key unless overridden.
