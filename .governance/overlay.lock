@@ -10,9 +10,9 @@
     ".githooks/pre-push": "21e965fd6c9ac8b2705072981878b51eb4effdc26dfbd02721abd5bc4b76d6da",
     ".github/workflows/review-record.yml": "248bde1650c800612b15d06cabe69394f9a880b90b1c283eb6fab31a6f7c90f1",
     ".governance/AGENT_WORKTREE_POLICY.md": "b2009e1f4a1fd38b54ef9c403c12eed8d936e6b8ac502d1dc2d1ff6eccfc6641",
-    ".governance/agent_worktree.py": "5c94798985708d67293392eb78fd85198d66b24ddbf1462a82d3605f2be3de96",
+    ".governance/agent_worktree.py": "4537a073cc9e9ecf934d1e2f4a4a5934b8f85c26aae17cde7ee0e94292ee677e",
     ".governance/check_push_after_merge.py": "e7cb45cb7c48f3cfbd350a6662be2715a85095a0fa05f867627efe22b519d4a4",
-    ".governance/check_review_record.py": "6f0df9c25f61635e3d851d33f03f9c864c8fff7eff5b98bf9ef93d13a4d00dc2",
+    ".governance/check_review_record.py": "9970e15b66f28ae70e450cc92d8edebaeff9db79bd1598b7c5ac4de5507075ba",
     ".governance/events.py": "b6578e7ae81dc71f0e332f2b1bde862a7539dba3424739ddb57457cddd63157a"
   },
   "seeded": [

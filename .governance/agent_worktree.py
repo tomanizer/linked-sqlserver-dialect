@@ -346,7 +346,20 @@ def create_worktree(args: argparse.Namespace) -> int:
     has_local_branch = local_branch_exists(main_clone, branch)
     has_remote_branch = not has_local_branch and remote_branch_exists(main_clone, branch)
     remote_ref = f"refs/remotes/{REMOTE}/{branch}"
-    if has_remote_branch:
+    if (
+        args.no_sync
+        and not has_local_branch
+        and not has_remote_branch
+        and git(["ls-remote", REMOTE, "HEAD"], main_clone, check=False).returncode != 0
+        and git(["show-ref", "--verify", "--quiet", remote_ref], main_clone, check=False).returncode
+        == 0
+    ):
+        has_remote_branch = True
+        print(
+            f"warning: cannot reach {REMOTE}; using the last fetched {REMOTE}/{branch}",
+            file=sys.stderr,
+        )
+    elif has_remote_branch:
         # ls-remote found it, but the tracking ref can be missing or out of date.
         git(["fetch", REMOTE, f"+refs/heads/{branch}:{remote_ref}"], main_clone)
     if base_sha is not None:

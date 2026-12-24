@@ -68,8 +68,33 @@ def test_risk_box():
     assert record.problems(body("", "ADR: ", non_material), HEAD) == []
     assert record.problems(body("", box=f"<!-- {non_material} -->"), HEAD)
     assert record.problems(body("", box=f"{non_material}\n- [x] Material change"), HEAD)
+    # The same words in a sentence are not a declaration.
+    prose = f"The old rule skipped `{non_material[2:]}` and `[x] Material change`."
+    passed = f"REVIEWED_SHA: {HEAD}\nVERDICT: PASS\n{prose}"
+    assert record.problems(body(passed), HEAD) == []
+    assert record.problems(body(passed, box=prose), HEAD)
     template = (ROOT / ".github/pull_request_template.md").read_text(encoding="utf-8")
     assert record.problems(template, HEAD)
+
+
+@pytest.mark.parametrize("text", [
+    "A line with `<!--` in code",
+    "A line with `<!--` in code\n<!-- and a real comment -->",
+])
+def test_unclear_comments_are_refused(text):
+    # A reader can see the later verdict, so the check must not skip over it.
+    records = f"REVIEWED_SHA: {HEAD}\nVERDICT: PASS\n{{}}REVIEWED_SHA: {HEAD}\nVERDICT: FINDINGS"
+    first, last = text.split("\n")[0] + "\n", "\n".join(text.split("\n")[1:])
+    [problem] = record.problems(body(records.format(first) + "\n" + last), HEAD)
+    assert "comment" in problem
+
+
+@pytest.mark.parametrize("comment", ["<!-->", "<!--->", "<!-- x -->", "<!-- a\nb -->"])
+def test_complete_comments_end_where_github_ends_them(comment):
+    passed = f"REVIEWED_SHA: {HEAD}\nVERDICT: PASS\n{comment}\n"
+    assert record.problems(body(passed), HEAD) == []
+    failed = f"{passed}REVIEWED_SHA: {HEAD}\nVERDICT: FINDINGS\n-->"
+    assert record.problems(body(failed), HEAD)
 
 
 def test_job_does_not_judge_the_description():
@@ -164,6 +189,19 @@ def test_hook_works_offline(clones):
     result = run_hook(main, "offline")
     assert result.returncode == 0, result.stderr
     assert "could not fetch" in result.stderr
+
+
+def test_offline_reuses_a_known_task_branch(clones):
+    main, other = clones
+    git(other, "checkout", "-q", "-b", "claude/known")
+    expected = commit(other, "work")
+    git(other, "push", "-q", "origin", "claude/known")
+    git(main, "fetch", "-q", "origin")
+    git(main, "remote", "set-url", "origin", str(main.parent / "unreachable.git"))
+    result = run_hook(main, "known")
+    assert result.returncode == 0, result.stderr
+    assert "last fetched" in result.stderr
+    assert git(result.stdout.strip(), "rev-parse", "HEAD") == expected
 
 
 def test_creation_and_edit_guard_agree_on_the_root(clones, monkeypatch, tmp_path):

@@ -10,10 +10,12 @@ description instead.
 Every pull request except Dependabot's ticks exactly one box in the
 description's Risk section: "Non-material development change" or "Material
 change". Without that declaration the check cannot tell which rule applies, so
-it fails. A box counts as ticked when the description contains its text exactly
-as the template writes it, ignoring case: ``[x] Non-material`` or ``[x] Material
-change``. Text inside HTML comments does not count anywhere, because a reader of
-the pull request cannot see it.
+it fails. A box counts as ticked when a list item starts with the text that the
+template writes, ignoring case: ``- [x] Non-material`` or ``- [x] Material
+change``. The same words in a sentence do not count. Text inside HTML comments
+does not count anywhere, because a reader of the pull request cannot see it. The
+check fails when it cannot tell where a comment ends, for example when a
+description quotes the opening characters.
 
 A material change also names its ADR on a line ``ADR: <link or path>``. The line
 must contain the path of a file that exists in ``.governance/decisions/``.
@@ -50,7 +52,7 @@ VERDICT_LINE = re.compile(r"^\W*(?:\d+\.\s*)?\W*VERDICT:(.*)")
 ADR_LINE = re.compile(r"^[^\S\n]*[-*_>\s]*?ADR:[*_` \t]*([^\n]*?)[*_` \t]*$", re.MULTILINE)
 ADR_FILE = re.compile(r"\.governance/decisions/([\w.-]+\.md)\b")
 DECISIONS = Path(__file__).resolve().parent / "decisions"
-COMMENT = re.compile(r"<!--.*?(?:-->|\Z)", re.DOTALL)
+COMMENT = re.compile(r"<!--(?:-?>|.*?-->)", re.DOTALL)
 # The whole value must be PASS. Only Markdown emphasis may surround it.
 PASS = re.compile(r"[\s*_`]*(?:VERDICT:[\s*_`]*)?PASS[\s*_`]*")
 NOT_PASS = re.compile(r"\bFINDINGS\b|changes required|\bFAIL", re.IGNORECASE)
@@ -58,8 +60,9 @@ DEPENDABOT = "dependabot[bot]"
 
 
 def ticks(body: str, box: str) -> bool:
-    """Return whether the description contains the ticked box, ignoring case."""
-    return box.lower() in body.lower()
+    """Return whether a list item starts with the ticked box, ignoring case."""
+    item = r"^[^\S\n]*(?:>[^\S\n]*)*[-*+][^\S\n]+" + re.escape(box)
+    return re.search(item, body, re.IGNORECASE | re.MULTILINE) is not None
 
 
 def _verdict(value: str) -> bool | None:
@@ -108,7 +111,13 @@ def problems(body: str, head_sha: str, author: str = "") -> list[str]:
     """Return why the description fails the check; empty when it passes."""
     if author == DEPENDABOT:
         return []
-    body = COMMENT.sub("", body)
+    opened = body.count("<!--")
+    body, closed = COMMENT.subn("", body)
+    if opened != closed:
+        return [
+            "The PR description has an unclosed or quoted HTML comment marker, so the "
+            "check cannot tell which text is visible. Close the comment or reword it."
+        ]
     material, non_material = ticks(body, MATERIAL_BOX), ticks(body, NON_MATERIAL_BOX)
     if material and non_material:
         return ["Tick only one box in the Risk section of the PR description."]
