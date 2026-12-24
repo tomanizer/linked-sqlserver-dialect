@@ -7,12 +7,15 @@ import pytest
 from sqlalchemy import Inspector, MetaData, Table, create_engine, event, inspect, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.engine.reflection import ObjectKind
-from sqlalchemy.exc import InvalidRequestError, SAWarning
+from sqlalchemy.exc import InvalidRequestError, ProgrammingError, SAWarning
 
 import linked_sqlserver_dialect  # noqa: F401  Register the checkout's dialect.
 
 TABLE = "reflection_probe"
 VIEW = "reflection_probe_view"
+
+
+EMPTY_KEY = {"name": None, "constrained_columns": []}
 
 
 @pytest.fixture(scope="module")
@@ -40,6 +43,7 @@ def inspectors():
             overridden = connect(url.update_query_dict({
                 "schema": "dbo", "pk_overrides": f"dbo.{TABLE}=remote_marker"
             }))
+            denied = connect(url.update_query_dict({"linked_server": "LS_DENIED"}))
         except Exception as error:
             # URL parsing and driver diagnostics may contain credentials.
             raise pytest.fail.Exception(
@@ -51,7 +55,7 @@ def inspectors():
         assert list(conn.exec_driver_sql("SELECT TOP (0) * FROM dbo.reflection_probe").keys()) == [
             "id", "host_marker"
         ]
-        yield inspect(conn), inspect(overridden)
+        yield inspect(conn), inspect(overridden), inspect(denied)
 
 
 @pytest.mark.parametrize(
@@ -62,7 +66,7 @@ def inspectors():
     ],
 )
 def test_remote_table(inspectors, schema, columns, key):
-    inspector, _ = inspectors
+    inspector, _, _ = inspectors
     assert TABLE in inspector.get_table_names(schema=schema)
     assert inspector.has_table(TABLE, schema=schema)
     assert [c["name"] for c in inspector.get_columns(TABLE, schema=schema)] == columns
@@ -75,7 +79,7 @@ def test_remote_table(inspectors, schema, columns, key):
 
 
 def test_remote_view(inspectors):
-    inspector, _ = inspectors
+    inspector, _, _ = inspectors
     assert VIEW in inspector.get_view_names(schema="dbo")
     assert inspector.has_table(VIEW)
     assert not inspector.has_table(VIEW, schema="archive")
@@ -94,7 +98,7 @@ def test_remote_view(inspectors):
 
 @pytest.fixture
 def linked_statements(inspectors):
-    inspector, _ = inspectors
+    inspector, _, _ = inspectors
     connection = inspector.bind
     statements = []
 
@@ -109,7 +113,7 @@ def linked_statements(inspectors):
 
 
 def test_full_schema_table_and_view(inspectors, linked_statements):
-    inspector, _ = inspectors
+    inspector, _, _ = inspectors
     columns = inspector.get_multi_columns(schema="dbo", kind=ObjectKind.ANY)
     assert len(linked_statements) == 2
     assert [col["name"] for col in columns["dbo", TABLE]] == ["id", "tenant_id", "remote_marker"]
@@ -123,7 +127,7 @@ def test_full_schema_table_and_view(inspectors, linked_statements):
 
 
 def test_linked_existence(inspectors, linked_statements):
-    inspector, _ = inspectors
+    inspector, _, _ = inspectors
     assert inspector.has_table(TABLE, schema="archive")
     assert inspector.has_table(VIEW, schema="dbo")
     assert not inspector.has_table("missing", schema="dbo")
@@ -142,7 +146,7 @@ def test_linked_existence(inspectors, linked_statements):
 
 
 def test_override_with_default_schema(inspectors):
-    _, inspector = inspectors
+    _, inspector, _ = inspectors
     expected = {"name": None, "constrained_columns": ["remote_marker"]}
     assert inspector.get_pk_constraint(TABLE) == expected
     assert inspector.get_multi_pk_constraint(filter_names=[TABLE]) == {(None, TABLE): expected}
@@ -150,7 +154,7 @@ def test_override_with_default_schema(inspectors):
 
 
 def test_empty_metadata_selection(inspectors, linked_statements):
-    inspector, _ = inspectors
+    inspector, _, _ = inspectors
     metadata = MetaData()
     metadata.reflect(inspector.bind, only=[])
     assert not metadata.tables
@@ -159,7 +163,7 @@ def test_empty_metadata_selection(inspectors, linked_statements):
 
 
 def test_ambiguous_table(inspectors):
-    inspector, _ = inspectors
+    inspector, _, _ = inspectors
     for lookup in (inspector.get_columns, inspector.get_pk_constraint, inspector.has_table):
         with pytest.raises(InvalidRequestError, match="Ambiguous linked object"):
             lookup(TABLE)
@@ -168,10 +172,38 @@ def test_ambiguous_table(inspectors):
             lookup(filter_names=[TABLE])
 
 
+def test_denied_metadata(inspectors):
+    # The fallback depends on real driver diagnostics, which offline tests only copy.
+    _, _, inspector = inspectors
+    for view in ("KEY_COLUMN_USAGE", "VIEWS"):
+        with pytest.raises(ProgrammingError, match=r"\(229\)"):
+            inspector.bind.exec_driver_sql(
+                f"SELECT TOP (1) 1 FROM [LS_DENIED].[RemoteDb].[INFORMATION_SCHEMA].[{view}]"
+            )
+        inspector.bind.rollback()
+
+    assert inspector.get_pk_constraint(TABLE, schema="dbo") == EMPTY_KEY
+    assert inspector.get_view_definition(VIEW, schema="dbo") is None
+    assert inspector.get_view_definition(VIEW) is None
+    keys = inspector.get_multi_pk_constraint(schema="dbo")
+    assert keys["dbo", TABLE] == EMPTY_KEY
+    assert not any(key["constrained_columns"] for key in keys.values())
+
+    # A denial never hides columns, and never looks like an empty listing.
+    assert [col["name"] for col in inspector.get_columns(TABLE, schema="dbo")] == [
+        "id", "tenant_id", "remote_marker"
+    ]
+    with pytest.raises(ProgrammingError, match=r"\(229\)"):
+        inspector.get_view_names(schema="dbo")
+    with pytest.warns(SAWarning, match="foreign keys.*indexes"):
+        table = Table(TABLE, MetaData(), schema="dbo", autoload_with=inspector.bind)
+    assert not table.primary_key.columns
+
+
 @pytest.mark.parametrize("method", ["table", "metadata"])
 def test_linked_only_autoload(inspectors, linked_statements, method):
     # Start tracing after host connection initialization and the host marker check.
-    inspector, _ = inspectors
+    inspector, _, _ = inspectors
     connection = inspector.bind
     metadata = MetaData()
     with pytest.warns(SAWarning, match="foreign keys.*indexes"):

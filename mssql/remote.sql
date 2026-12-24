@@ -66,4 +66,34 @@ GO
 GRANT SELECT TO [readonly_user];
 GO
 
+-- A login that can read tables but is denied key and view metadata.
+IF NOT EXISTS (SELECT 1 FROM sys.sql_logins WHERE name = 'denied_user')
+BEGIN
+  CREATE LOGIN [denied_user] WITH PASSWORD = 'Denied(!)Pass123';
+END
+GO
+
+IF NOT EXISTS (SELECT 1 FROM sys.database_principals WHERE name = 'denied_user')
+BEGIN
+  CREATE USER [denied_user] FOR LOGIN [denied_user];
+END
+GO
+
+GRANT SELECT TO [denied_user];
+GO
+
+-- SQL Server only accepts permissions on these views in master.
+USE [master];
+GO
+
+IF NOT EXISTS (SELECT 1 FROM sys.database_principals WHERE name = 'denied_user')
+BEGIN
+  CREATE USER [denied_user] FOR LOGIN [denied_user];
+END
+GO
+
+DENY SELECT ON INFORMATION_SCHEMA.KEY_COLUMN_USAGE TO [denied_user];
+DENY SELECT ON INFORMATION_SCHEMA.VIEWS TO [denied_user];
+GO
+
 

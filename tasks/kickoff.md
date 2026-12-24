@@ -39,6 +39,9 @@ the issue and main CI before dispatching dependent work.
 
 ## Release checks
 
+- Finish the version, release notes and a dated changelog heading before
+  freezing the commit. The source archive includes the changelog, so a date
+  added after publication cannot reach it.
 - Freeze the exact commit and version. Build from a clean export into an
   empty directory. Check the wheel and source archive with strict Twine,
   verify their contents and record SHA-256 hashes and the CI run.
