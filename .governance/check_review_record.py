@@ -12,19 +12,19 @@ description's Risk section: "Non-material development change" or "Material
 change". Without that declaration the check cannot tell which rule applies, so
 it fails. A box counts as ticked when the description contains its text exactly
 as the template writes it, ignoring case: ``[x] Non-material`` or ``[x] Material
-change``. The workflow's job condition tests the same text with GitHub's
-case-insensitive ``contains``, so the job skips only a pull request this script
-would pass.
+change``. Text inside HTML comments does not count anywhere, because a reader of
+the pull request cannot see it.
 
-A material change also names its ADR on a line ``ADR: <link or path>``; the
-check fails while that line is missing or empty.
+A material change also names its ADR on a line ``ADR: <link or path>``. The line
+must contain the path of a file that exists in ``.governance/decisions/``.
 
 A review record is a line that names a reviewed commit: a token ending in
 ``REVIEWED_SHA`` (for example ``REVIEWED_SHA``, ``INDEPENDENT_REVIEWED_SHA``)
 followed by at least seven hexadecimal characters, optionally in backticks or
-bold. Its verdict is ``PASS`` or ``FINDINGS`` (or "changes required") on the same line,
-or else the first ``VERDICT:`` line after it and before the next record. The
-check passes when the last record naming the pull request's head has the
+bold. Its verdict is the rest of that line if it is exactly ``PASS`` or says
+``FINDINGS``, "changes required" or ``FAIL``. Otherwise it is the first
+``VERDICT:`` line after it and before the next record, which passes only if its
+value is exactly ``PASS``. The check passes when the last record naming the pull request's head has the
 verdict ``PASS``, so an earlier commit's pass does not count for a later head.
 A push changes the head, so the check fails again until the reviewer's verdict
 names the new commit.
@@ -37,6 +37,7 @@ import os
 import re
 import sys
 from collections.abc import Sequence
+from pathlib import Path
 
 MATERIAL_BOX = "[x] Material change"
 NON_MATERIAL_BOX = "[x] Non-material"
@@ -45,9 +46,13 @@ NON_MATERIAL_BOX = "[x] Non-material"
 REVIEWED = re.compile(r"[A-Z_]*REVIEWED_SHA\b\W{0,8}([0-9a-f]{7,40})\b")
 # A list number such as "2." may precede the verdict, as when a reviewer's
 # numbered report is pasted verbatim.
-VERDICT_LINE = re.compile(r"^\W*(?:\d+\.\s*)?\W*VERDICT:")
+VERDICT_LINE = re.compile(r"^\W*(?:\d+\.\s*)?\W*VERDICT:(.*)")
 ADR_LINE = re.compile(r"^[^\S\n]*[-*_>\s]*?ADR:[*_` \t]*([^\n]*?)[*_` \t]*$", re.MULTILINE)
-PASS = re.compile(r"\bPASS\b")
+ADR_FILE = re.compile(r"\.governance/decisions/([\w.-]+\.md)\b")
+DECISIONS = Path(__file__).resolve().parent / "decisions"
+COMMENT = re.compile(r"<!--.*?(?:-->|\Z)", re.DOTALL)
+# The whole value must be PASS. Only Markdown emphasis may surround it.
+PASS = re.compile(r"[\s*_`]*(?:VERDICT:[\s*_`]*)?PASS[\s*_`]*")
 NOT_PASS = re.compile(r"\bFINDINGS\b|changes required|\bFAIL", re.IGNORECASE)
 DEPENDABOT = "dependabot[bot]"
 
@@ -57,13 +62,11 @@ def ticks(body: str, box: str) -> bool:
     return box.lower() in body.lower()
 
 
-def _verdict(line: str) -> bool | None:
-    """Return True for a pass, False for findings, None when the line states neither."""
-    if NOT_PASS.search(line):
+def _verdict(value: str) -> bool | None:
+    """Return True for exactly PASS, False for findings, None for anything else."""
+    if NOT_PASS.search(value):
         return False
-    if PASS.search(line):
-        return True
-    return None
+    return True if PASS.fullmatch(value) else None
 
 
 def review_records(body: str) -> list[tuple[tuple[str, ...], bool | None]]:
@@ -71,12 +74,13 @@ def review_records(body: str) -> list[tuple[tuple[str, ...], bool | None]]:
     records: list[tuple[tuple[str, ...], bool | None]] = []
     open_record: int | None = None
     for line in body.splitlines():
-        reviewed = tuple(REVIEWED.findall(line))
+        matches = list(REVIEWED.finditer(line))
+        reviewed = tuple(match[1] for match in matches)
         if reviewed:
-            records.append((reviewed, _verdict(line)))
+            records.append((reviewed, _verdict(line[matches[-1].end():])))
             open_record = len(records) - 1 if records[-1][1] is None else None
-        elif open_record is not None and VERDICT_LINE.match(line):
-            records[open_record] = (records[open_record][0], _verdict(line))
+        elif open_record is not None and (stated := VERDICT_LINE.match(line)):
+            records[open_record] = (records[open_record][0], _verdict(stated[1]) is True)
             open_record = None
     return records
 
@@ -92,14 +96,19 @@ def records_passing_review(body: str, head_sha: str) -> bool:
 
 
 def names_adr(body: str) -> bool:
-    """Return whether an ``ADR:`` line names something, ignoring Markdown emphasis."""
-    return any(match.strip() for match in ADR_LINE.findall(body))
+    """Return whether an ``ADR:`` line names a decision record that exists."""
+    return any(
+        (DECISIONS / name).is_file()
+        for line in ADR_LINE.findall(body)
+        for name in ADR_FILE.findall(line)
+    )
 
 
 def problems(body: str, head_sha: str, author: str = "") -> list[str]:
     """Return why the description fails the check; empty when it passes."""
     if author == DEPENDABOT:
         return []
+    body = COMMENT.sub("", body)
     material, non_material = ticks(body, MATERIAL_BOX), ticks(body, NON_MATERIAL_BOX)
     if material and non_material:
         return ["Tick only one box in the Risk section of the PR description."]
@@ -114,8 +123,8 @@ def problems(body: str, head_sha: str, author: str = "") -> list[str]:
     found: list[str] = []
     if not names_adr(body):
         found.append(
-            "This PR ticks 'Material change' but its 'ADR:' line is missing or empty. "
-            "Name the ADR that controls the change (.governance/decisions/)."
+            "This PR ticks 'Material change' but its 'ADR:' line does not name an existing "
+            "decision record. Give the path, such as .governance/decisions/0001-example.md."
         )
     if records_passing_review(body, head_sha):
         return found
@@ -123,7 +132,7 @@ def problems(body: str, head_sha: str, author: str = "") -> list[str]:
         f"This PR ticks 'Material change' but its description records no passing "
         f"independent review of the head commit {head_sha[:9]}. Add the reviewer's "
         f"'REVIEWED_SHA: {head_sha}' and 'VERDICT: PASS' lines, or a line naming that "
-        f"commit with PASS, once the review of this head has passed."
+        f"commit followed only by PASS, once the review of this head has passed."
     ]
 
 

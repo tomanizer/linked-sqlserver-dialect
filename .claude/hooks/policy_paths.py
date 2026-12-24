@@ -3,8 +3,8 @@
 The hooks use the same order as ``.governance/agent_worktree.py``: the
 ``GOVERNANCE_AGENT_MAIN_CLONE`` and ``GOVERNANCE_AGENT_WORKTREE_ROOT`` environment
 variables, then the repository's local Git config, then the worktree that has
-``main`` checked out. ``GOVERNANCE_AGENT_CLAUDE_WORKTREE_ROOT`` overrides the
-directory for Claude worktrees, which is otherwise ``<worktree root>/claude``.
+``main`` checked out. Claude worktrees are always in ``<worktree root>/claude``,
+because the worktree tool refuses any other layout.
 
 When none of these finds a protected clone, for example in a cloud agent's
 single checkout, ``resolve`` returns ``None`` and the hooks leave the session
@@ -30,7 +30,6 @@ from pathlib import Path
 from types import ModuleType
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-ENV_CLAUDE_ROOT = "GOVERNANCE_AGENT_CLAUDE_WORKTREE_ROOT"
 
 
 @dataclass(frozen=True)
@@ -76,12 +75,10 @@ def resolve(cwd: Path) -> PolicyPaths | None:
         agent_worktree.resolve_policy_paths(args, cwd=cwd)
     except (agent_worktree.AgentWorktreeError, OSError):
         return None
-    override = os.environ.get(ENV_CLAUDE_ROOT, "").strip()
-    claude_root = Path(override).expanduser() if override else args.worktree_root / "claude"
     return PolicyPaths(
         main_clone=args.main_clone,
         worktree_root=args.worktree_root,
-        claude_root=claude_root.resolve(),
+        claude_root=(args.worktree_root / "claude").resolve(),
     )
 
 

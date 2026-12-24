@@ -79,7 +79,7 @@ def main() -> int:
         )
         return 1
     task = _requested_task(payload)
-    target = paths.worktree_root / "claude" / task
+    target = paths.claude_root / task
 
     if target.exists():
         if _registered_worktree(paths.main_clone, target):
