@@ -153,6 +153,32 @@ cannot rule out ambiguity and returns an empty key even with a table-only
 override. Pass a schema or set a default to bypass this lookup. An override
 alone cannot disambiguate a name.
 
+`Table` and `MetaData` autoload check every key against the reflected columns,
+so a key is never shortened without notice:
+
+- An override column matches its exact spelling, or else the only column that
+  differs just in case. The key then uses the catalog spelling.
+- Any other override column raises `sqlalchemy.exc.InvalidRequestError` naming
+  the table and column. Two spellings of one column also raise. One bad
+  override stops the whole `MetaData.reflect()` call before it adds any table.
+  Overrides for tables that are not being loaded are not checked.
+- A linked catalog key that names a column you cannot see yields an empty key.
+- `include_columns` still removes omitted columns from the key, as in SQLAlchemy.
+
+Direct `get_pk_constraint()` and `get_multi_pk_constraint()` calls do **not**
+check override columns, because that would need another query. They return the
+configured names, even unknown ones. You can edit any returned key without
+changing the configuration.
+
+Table and schema names in overrides also match regardless of case. If several
+overrides at the same level (schema-qualified or table-only) match, the exact
+table spelling wins, then the exact schema spelling, then the entry added last.
+On a case-sensitive linked database, an override for `dbo.item` alone can also
+apply to `dbo.Item`. Unfiltered `get_multi_pk_constraint()` calls and
+`MetaData.reflect()` prevent this when they read both tables. `Table` autoload
+and other lookups cannot tell without another query. Give each such table its
+own schema-qualified override with the exact spelling.
+
 You can provide **primary key overrides** in a few ways:
 
 - **URL query param (string format)**:
@@ -166,6 +192,9 @@ You can provide **primary key overrides** in a few ways:
   overrides programmatically:
 
   - `engine.dialect._pk_overrides[("dbo", "example_table")] = ["id"]`
+
+  Names in this form can use any case. To replace a configured override, use its
+  spelling. Otherwise both entries remain and the rules above choose between them.
 
 ## Smoke test
 

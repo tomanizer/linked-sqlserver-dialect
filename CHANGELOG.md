@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- `Table` and `MetaData` autoload no longer shorten a primary key when one of
+  its columns was not reflected. An override column now matches regardless of
+  case and takes the catalog spelling. An unknown or ambiguous override column
+  raises `InvalidRequestError`, so correct any misspelled `pk_overrides` before
+  upgrading. A linked key with a column you cannot see becomes an empty key.
+- Editing a returned key no longer changes the configured override.
+- Overrides whose table names differ only in case stay separate, and the exact
+  spelling wins. `_pk_overrides` keeps the configured spelling instead of
+  lowercase. See [the remaining limit](README.md#primary-keys-missing-pks) for
+  case-sensitive linked databases.
+
 ## 0.3.0 (2026-12-24)
 
 ### Migration from 0.2.1

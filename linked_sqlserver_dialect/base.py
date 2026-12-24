@@ -3,7 +3,7 @@ from __future__ import annotations
 import re
 import warnings
 from collections import defaultdict
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -30,7 +30,8 @@ def _parse_pk_overrides(value: Any) -> dict[tuple[str | None, str], list[str]]:
     - dict: { "schema.table": ["col1", "col2"], "table": ["id"] }
     - str:  "schema.table=col1,col2;table=id"
 
-    Returns a dict keyed by (schema, table) where schema may be None.
+    Returns a dict keyed by (schema, table) where schema may be None. Keys keep
+    the configured spelling so that lookups can prefer an exact match.
     """
     if value is None:
         return {}
@@ -72,7 +73,7 @@ def _parse_pk_overrides(value: Any) -> dict[tuple[str | None, str], list[str]]:
 
         if not table:
             continue
-        out[(schema.lower() if schema else None, table.lower())] = cols
+        out[(schema, table)] = cols
     return out
 
 
@@ -110,6 +111,29 @@ def _metadata_permission_denied(error: DBAPIError) -> bool:
     ) is not None
 
 
+class _OverrideKey(dict):
+    """A configured key. An unnamed catalog key would otherwise look the same."""
+
+
+def _match_override_columns(
+    table: str, declared: Sequence[str], columns: Sequence[str]
+) -> list[str]:
+    """Return the catalog spelling of each declared column, or raise."""
+    matched: list[str] = []
+    spellings: dict[str, str] = {}
+    for name in declared:
+        found = [name] if name in columns else [c for c in columns if c.lower() == name.lower()]
+        # Two spellings of one column would silently shorten the declared key.
+        if len(found) != 1 or spellings.setdefault(found[0], name) != name:
+            raise InvalidRequestError(
+                f"Primary key override for linked object {table!r} names column {name!r}, "
+                "which does not identify one distinct reflected column. "
+                "Correct pk_overrides to match the linked columns."
+            )
+        matched += found
+    return matched
+
+
 _AUTOLOAD = object()
 
 
@@ -132,6 +156,19 @@ class _LinkedInspector(Inspector):
         if kw.get("available") is not None and kw.get("filter_names") is not None:
             kw["_linked_selection"] = frozenset(kw["filter_names"])
         info = super()._get_reflection_info(*args, _linked_autoload=_AUTOLOAD, **kw)
+        # SQLAlchemy skips key columns it did not reflect, leaving a partial key.
+        # Check before it applies include_columns and exclude_columns.
+        for table_key, key in list(info.pk_constraint.items()):
+            if table_key not in info.columns:
+                continue  # SQLAlchemy reports a missing table.
+            columns = [column["name"] for column in info.columns[table_key]]
+            declared = key["constrained_columns"]
+            if isinstance(key, _OverrideKey):
+                table = ".".join(filter(None, table_key))
+                matched = _match_override_columns(table, declared, columns)
+                info.pk_constraint[table_key] = _OverrideKey(key, constrained_columns=matched)
+            elif not set(declared).issubset(columns):
+                info.pk_constraint[table_key] = {"constrained_columns": [], "name": None}
         if info.columns:
             warnings.warn(
                 "Linked autoload reflects only columns and primary keys. "
@@ -364,7 +401,9 @@ class LinkedMSDialect(MSDialect_pyodbc):
                 raise
             return
         if not kw.get("filter_names") and len(objects) > 1:
-            overrides = {name: self._pk_override(owner, name) for name, owner in objects.items()}
+            overrides = {
+                name: self._pk_override(owner, name, objects) for name, owner in objects.items()
+            }
             grouped = defaultdict(list)
             try:
                 if not all(overrides.values()):
@@ -382,8 +421,14 @@ class LinkedMSDialect(MSDialect_pyodbc):
                     yield (schema, name), key
                 return
 
+        # Names chosen by a direct caller can be several spellings of one table.
+        # Only names from the catalog show that two tables differ in case.
+        from_catalog = not kw.get("filter_names") or kw.get("_linked_selection") is not None
+        visible = objects if from_catalog else {}
         for name, owner in objects.items():
-            yield (schema, name), self.get_pk_constraint(connection, name, schema=owner)
+            yield (schema, name), self.get_pk_constraint(
+                connection, name, schema=owner, _linked_visible=visible
+            )
 
     def get_table_names(
         self, connection: Connection, schema: str | None = None, **kw: Any
@@ -486,7 +531,7 @@ class LinkedMSDialect(MSDialect_pyodbc):
                 raise
             return {"constrained_columns": [], "name": None}
 
-        override = self._pk_override(eff_schema, table_name)
+        override = self._pk_override(eff_schema, table_name, kw.get("_linked_visible", {}))
         if override:
             return override
         if eff_schema is None:
@@ -500,13 +545,27 @@ class LinkedMSDialect(MSDialect_pyodbc):
             return {"constrained_columns": [], "name": None}
         return self._pk_from_rows(rows)
 
-    def _pk_override(self, schema: str | None, name: str) -> dict[str, Any] | None:
-        name = name.lower()
-        cols = self._pk_overrides.get((schema.lower(), name)) if schema is not None else None
-        cols = cols or self._pk_overrides.get((None, name))
-        if cols:
-            return {"constrained_columns": cols, "name": None}
-        return None
+    def _pk_override(
+        self, schema: str | None, name: str, visible: Mapping[str, str]
+    ) -> dict[str, Any] | None:
+        """Find a configured key. ``visible`` maps known catalog names to schemas."""
+        best = None
+        best_rank = None
+        for (owner, table), cols in list(self._pk_overrides.items()):
+            if not cols or table.lower() != name.lower():
+                continue
+            if owner is not None and (schema is None or owner.lower() != schema.lower()):
+                continue
+            # One schema holds both spellings, so the database is case-sensitive
+            # and this override belongs to the other table.
+            if table != name and table in visible and visible[table] == visible.get(name):
+                continue
+            rank = (owner is not None, table == name, owner == schema)
+            if best_rank is None or rank >= best_rank:  # The last equal entry wins.
+                best, best_rank = cols, rank
+        if best is None:
+            return None
+        return _OverrideKey(constrained_columns=list(best), name=None)
 
     def _pk_rows(
         self, connection: Connection, schema: str | None, table_name: str | None = None
