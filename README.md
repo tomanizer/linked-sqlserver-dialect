@@ -65,6 +65,37 @@ engine = create_engine(
 )
 ```
 
+### How settings combine
+
+You can set `linked_server`, `database`, `schema` and `pk_overrides` in the URL,
+in `connect_args` or partly in each. None of them reach pyodbc.
+
+- `connect_args` wins for each setting it contains. An empty or `None` `schema`
+  there means no default schema. An empty `linked_server` or `database` counts
+  as missing.
+- `pk_overrides` entries from both places are merged. For the same spelling of a
+  table name, `connect_args` wins. Entries that differ in case both stay, and
+  [the matching rules](#primary-keys-missing-pks) choose between them.
+- The URL is read when you create the engine. SQLAlchemy passes on
+  `connect_args` only when it connects, so the first connection attempt with
+  valid settings fixes them for the life of the engine. Later connections and
+  `dispose()` do not read them again.
+- If you supply any of these settings without both `linked_server` and
+  `database`, the first connection raises `ValueError` before contacting the
+  server. With none of them, ordinary SQL works and linked reflection raises.
+- Repeating one of these parameters in the URL raises `ValueError` from
+  `create_engine()`.
+- A `do_connect` event listener can change them for the first connection only.
+  A different value later raises `ValueError`. To open the connection yourself
+  in a listener, call `dialect.connect(*cargs, **cparams)`, not `pyodbc.connect()`.
+
+**With `creator` or `pool`, put linked settings in the URL.** SQLAlchemy then
+ignores `connect_args` without telling the dialect, so no error is possible for
+a setting there. An incomplete target raises on the first linked reflection.
+
+Linked server and database names can contain colons and spaces, but not
+brackets, semicolons, single quotes, tabs or line breaks.
+
 ## Supported reflection and limitations
 
 These Inspector methods query the linked database on SQLAlchemy 2.0 and 2.1.
@@ -198,6 +229,11 @@ You can provide **primary key overrides** in a few ways:
 
   Names in this form can use any case. To replace a configured override, use its
   spelling. Otherwise both entries remain and the rules above choose between them.
+  The change lasts for the life of the engine, including after `dispose()`. You
+  can make it before or after the first connection. To delete an entry that came
+  from `connect_args`, wait until after the first connection.
+
+An entry without a table name or without columns raises `ValueError`.
 
 ## Smoke test
 

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+import threading
 import warnings
 from collections import defaultdict
 from collections.abc import Iterator, Mapping, Sequence
@@ -20,6 +21,21 @@ class LinkedServerConfig:
     linked_server: str
     database: str
     default_schema: str | None = None
+
+
+_MISSING_TARGET = (
+    "linked_server dialect requires 'linked_server' and 'database'. "
+    "Provide them via URL query params or connect_args. "
+    "With a custom creator or pool, use the URL."
+)
+_NAME_SETTINGS = ("linked_server", "database", "schema")
+
+
+def _take_settings(options: dict[str, Any]) -> dict[str, Any]:
+    """Remove this dialect's settings, so that they never reach pyodbc."""
+    return {
+        name: options.pop(name) for name in (*_NAME_SETTINGS, "pk_overrides") if name in options
+    }
 
 
 def _parse_pk_overrides(value: Any) -> dict[tuple[str | None, str], list[str]]:
@@ -54,14 +70,10 @@ def _parse_pk_overrides(value: Any) -> dict[tuple[str | None, str], list[str]]:
 
     out: dict[tuple[str | None, str], list[str]] = {}
     for raw_key, raw_cols in items:
-        if not raw_key:
-            continue
         if isinstance(raw_cols, str):
             cols = [c.strip() for c in raw_cols.split(",") if c.strip()]
         else:
             cols = [str(c).strip() for c in raw_cols if str(c).strip()]
-        if not cols:
-            continue
 
         if "." in raw_key:
             schema, table = raw_key.split(".", 1)
@@ -71,8 +83,8 @@ def _parse_pk_overrides(value: Any) -> dict[tuple[str | None, str], list[str]]:
             schema = None
             table = raw_key.strip()
 
-        if not table:
-            continue
+        if not table or not cols:
+            raise ValueError(f"pk_overrides entry {raw_key!r} must name a table and its columns")
         out[(schema, table)] = cols
     return out
 
@@ -87,7 +99,9 @@ def _bracket(ident: str) -> str:
 
 def _info_schema_4part(cfg: LinkedServerConfig, view: str) -> str:
     # [LinkedServer].[Database].[INFORMATION_SCHEMA].[TABLES]
-    return f"{_bracket(cfg.linked_server)}.{_bracket(cfg.database)}.[INFORMATION_SCHEMA].{_bracket(view)}"
+    source = f"{_bracket(cfg.linked_server)}.{_bracket(cfg.database)}.[INFORMATION_SCHEMA].{_bracket(view)}"
+    # Callers pass this to text(), which would read ":name" as a bound parameter.
+    return source.replace(":", r"\:")
 
 
 def _metadata_permission_denied(error: DBAPIError) -> bool:
@@ -212,7 +226,8 @@ class LinkedMSDialect(MSDialect_pyodbc):
     This dialect only customizes reflection; normal SQL compilation/execution is
     inherited from SQLAlchemy's MSSQL+pyodbc dialect.
 
-    Required configuration (provided via URL query params or connect_args):
+    Required configuration (provided via URL query params or connect_args, which
+    win field by field and are read once, at the first connection):
     - linked_server: the linked server name (first part)
     - database: the remote database/catalog name (second part)
     - schema: optional default schema for reflection (filters TABLE_SCHEMA)
@@ -247,40 +262,80 @@ class LinkedMSDialect(MSDialect_pyodbc):
         **kwargs: Any,
     ):
         super().__init__(*args, **kwargs)
-        self._linked_cfg: LinkedServerConfig | None = (
-            LinkedServerConfig(linked_server, database, schema)
-            if linked_server and database
-            else None
-        )
-        self._pk_overrides: dict[tuple[str | None, str], list[str]] = _parse_pk_overrides(
-            pk_overrides
-        )
+        self._names: dict[str, str | None] = {}
+        self._linked_cfg: LinkedServerConfig | None = None
+        # Advanced users edit this dict in place, so never replace it.
+        self._pk_overrides: dict[tuple[str | None, str], list[str]] = {}
+        self._known_overrides: dict[tuple[str | None, str], tuple[list[str], list[str]]] = {}
+        self._applied: dict[str, dict[str, Any]] = {}
+        self._settings_lock = threading.Lock()
+        self._apply_settings("arguments", {
+            "linked_server": linked_server, "database": database, "schema": schema,
+            "pk_overrides": pk_overrides,
+        })
 
-    def _set_cfg_from_connect_params(self, cparams: dict[str, Any]) -> None:
-        # Allow passing via create_engine(..., connect_args={...}).
-        linked_server = cparams.pop("linked_server", None)
-        database = cparams.pop("database", None)
-        schema = cparams.pop("schema", None)
-        pk_overrides = cparams.pop("pk_overrides", None)
-        if linked_server and database and self._linked_cfg is None:
-            self._linked_cfg = LinkedServerConfig(
-                str(linked_server), str(database), str(schema) if schema else None
-            )
-        if pk_overrides:
-            self._pk_overrides.update(_parse_pk_overrides(pk_overrides))
+    def _apply_settings(self, source: str, settings: dict[str, Any]) -> None:
+        """
+        Apply one source of settings, once. Later sources win.
+
+        The URL arrives when the engine is created. SQLAlchemy passes
+        connect_args only on each connection, and the first one fixes them.
+        """
+        if source in self._applied:
+            first = self._applied[source]
+            for name, value in settings.items():
+                if value != first.get(name, self._names.get(name)):
+                    raise ValueError(
+                        f"{name!r} cannot change after it was first applied. Create another engine."
+                    )
+            return
+
+        # Validate everything first, so that a failure changes nothing.
+        given = {name: settings[name] for name in _NAME_SETTINGS if name in settings}
+        for name, value in given.items():
+            if value is not None and not isinstance(value, str):
+                raise TypeError(f"{name!r} must be a string")
+        added = _parse_pk_overrides(settings.get("pk_overrides"))
+        names = {**self._names, **given}
+        cfg = self._linked_cfg
+        if given:
+            cfg = None
+            if names["linked_server"] and names["database"]:
+                cfg = LinkedServerConfig(
+                    names["linked_server"], names["database"], names["schema"] or None
+                )
+        overrides = self._pk_overrides
+        if source == "connect_args" and cfg is None:
+            if any(names.values()) or added or overrides:
+                raise ValueError(_MISSING_TARGET)
+
+        self._names, self._linked_cfg = names, cfg
+        # Entries changed at runtime since the previous source win over this one.
+        known = self._known_overrides
+        changed = {
+            key: cols
+            for key, cols in list(overrides.items())
+            if key not in known or cols is not known[key][0] or cols != known[key][1]
+        }
+        skip = changed.keys() | (known.keys() - overrides.keys())
+        added = {key: cols for key, cols in added.items() if key not in skip}
+        # The last of several equal matches applies, so keep the winners last.
+        for key, cols in (*added.items(), *changed.items()):
+            overrides.pop(key, None)
+            overrides[key] = cols
+        known.update((key, (cols, list(cols))) for key, cols in added.items())
+        self._applied[source] = settings
 
     def connect(self, *cargs: Any, **cparams: Any):
-        # Called for new DB-API connections; intercept our custom args so pyodbc
-        # doesn't see them.
-        self._set_cfg_from_connect_params(cparams)
+        # Called for each new DB-API connection, possibly by several threads.
+        settings = _take_settings(cparams)
+        with self._settings_lock:
+            self._apply_settings("connect_args", settings)
         return super().connect(*cargs, **cparams)
 
     def _require_cfg(self) -> LinkedServerConfig:
         if self._linked_cfg is None:
-            raise ValueError(
-                "linked_server dialect requires 'linked_server' and 'database'. "
-                "Provide them via URL query params or connect_args."
-            )
+            raise ValueError(_MISSING_TARGET)
         return self._linked_cfg
 
     def _effective_schema(self, schema: str | None) -> str | None:
