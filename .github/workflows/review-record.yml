@@ -11,10 +11,9 @@ name: Review record
 # The check blocks a merge only once a branch ruleset requires it. Until then
 # it reports.
 #
-# The job condition only saves runner minutes; the script decides. A Dependabot
-# PR and a PR whose description ticks "Non-material" but not "Material change"
-# skip the job; the script reads the boxes by the same text and passes them too.
-# GitHub counts a job skipped by its condition as passing. A draft skips the job
+# The script judges the description. The job condition does not, because it cannot
+# tell a ticked box from the same text inside a comment, and GitHub counts a job
+# skipped by its condition as passing. A Dependabot PR skips the job. A draft skips the job
 # until it is marked ready. The job runs again on each edit, because the tier
 # and the verdict are usually written after the last push.
 on:
@@ -28,9 +27,7 @@ jobs:
   review-record:
     if: >-
       ${{ !github.event.pull_request.draft
-      && github.event.pull_request.user.login != 'dependabot[bot]'
-      && (contains(github.event.pull_request.body, '[x] Material change')
-      || !contains(github.event.pull_request.body, '[x] Non-material')) }}
+      && github.event.pull_request.user.login != 'dependabot[bot]' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     concurrency:
