@@ -12,7 +12,7 @@
     ".governance/AGENT_WORKTREE_POLICY.md": "b2009e1f4a1fd38b54ef9c403c12eed8d936e6b8ac502d1dc2d1ff6eccfc6641",
     ".governance/agent_worktree.py": "e4839ef4a06ad394e201ea01f56da5f2787d21be524b7f08d8a1691684bd8ffb",
     ".governance/check_push_after_merge.py": "e7cb45cb7c48f3cfbd350a6662be2715a85095a0fa05f867627efe22b519d4a4",
-    ".governance/check_review_record.py": "efdc7d072d91b8ba8a6a02b766ce88ba3093b330a8eb1e72c4719957935d3727",
+    ".governance/check_review_record.py": "a8d00ad5e0e1685d960e2d87269bbf276b9970845b60906733095bb393ac4665",
     ".governance/events.py": "b6578e7ae81dc71f0e332f2b1bde862a7539dba3424739ddb57457cddd63157a"
   },
   "seeded": [

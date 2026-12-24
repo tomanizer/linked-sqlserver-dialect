@@ -97,6 +97,16 @@ def test_record_between_quoted_markers_is_refused(closer):
     assert "comment" in problem
 
 
+@pytest.mark.parametrize("records", [
+    f"REVIEWED_SHA: {HEAD}\n`<!--`\nVERDICT: FINDINGS\n`-->`\nVERDICT: PASS",
+    f"REVIEWED_SHA: {HEAD} VERDICT: `<!--` FINDINGS `-->` PASS",
+    f"REVIEWED_SHA: {HEAD}\nVERDICT: PASS\nREVIEWED_SHA: `<!--` {HEAD}\nVERDICT: FINDINGS\n`-->`",
+    f"REVIEWED_SHA: {HEAD}\nVERDICT: PASS\n`<!--`\n- [x] Non-material\n`-->`",
+])
+def test_quoted_markers_never_hide_a_decision(records):
+    assert record.problems(body(records), HEAD)
+
+
 @pytest.mark.parametrize("comment", ["<!-->", "<!--->", "<!-- x -->", "<!-- a\nb -->"])
 def test_complete_comments_end_where_github_ends_them(comment):
     passed = f"REVIEWED_SHA: {HEAD}\nVERDICT: PASS\n{comment}\n"

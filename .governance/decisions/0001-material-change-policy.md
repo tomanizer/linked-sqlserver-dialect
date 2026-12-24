@@ -43,9 +43,10 @@ A material change needs:
    the change. A new push needs a new verdict.
 
 The `review-record` check enforces the tier, the `ADR:` line and the verdict.
-It ignores HTML comments, refuses a description whose comments it cannot
-delimit, requires the ADR file to exist and accepts only a
-verdict that is exactly `PASS`. It does not compare the ticked tier with the
+It ignores HTML comments. It refuses a description with a comment that is
+unclosed, does not start its line, or contains a review record, a verdict or a
+ticked box, because quoted markers can enclose visible text. It requires the ADR
+file to exist and accepts only a verdict that is exactly `PASS`. It does not compare the ticked tier with the
 changed files, and it cannot tell who wrote the record. Those stay with the
 reviewer and the person who merges. The check blocks merging only if a branch
 ruleset requires it, which is the maintainer's choice.

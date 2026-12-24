@@ -14,9 +14,9 @@ it fails. A box counts as ticked when a list item starts with the text that the
 template writes, ignoring case: ``- [x] Non-material`` or ``- [x] Material
 change``. The same words in a sentence do not count. Text inside HTML comments
 does not count anywhere, because a reader of the pull request cannot see it. The
-check fails when it cannot tell where a comment ends, for example when a
-description quotes the opening characters, and when a comment holds a review
-record, because quoted markers can enclose a record that readers do see.
+check cannot tell a comment from quoted markers around visible text. It therefore
+fails when a comment is unclosed or does not start its line, and when it contains
+a review record, a verdict or a ticked box.
 
 A material change also names its ADR on a line ``ADR: <link or path>``. The line
 must contain the path of a file that exists in ``.governance/decisions/``.
@@ -53,7 +53,9 @@ VERDICT_LINE = re.compile(r"^\W*(?:\d+\.\s*)?\W*VERDICT:(.*)")
 ADR_LINE = re.compile(r"^[^\S\n]*[-*_>\s]*?ADR:[*_` \t]*([^\n]*?)[*_` \t]*$", re.MULTILINE)
 ADR_FILE = re.compile(r"\.governance/decisions/([\w.-]+\.md)\b")
 DECISIONS = Path(__file__).resolve().parent / "decisions"
-COMMENT = re.compile(r"<!--(?:-?>|.*?-->)", re.DOTALL)
+# A comment starts its own line. A marker elsewhere may be quoted text.
+COMMENT = re.compile(r"^[^\S\n]*<!--(?:-?>|.*?-->)", re.DOTALL | re.MULTILINE)
+DECIDES = re.compile(r"REVIEWED_SHA|VERDICT|\[x\]", re.IGNORECASE)
 # The whole value must be PASS. Only Markdown emphasis may surround it.
 PASS = re.compile(r"[\s*_`]*(?:VERDICT:[\s*_`]*)?PASS[\s*_`]*")
 NOT_PASS = re.compile(r"\bFINDINGS\b|changes required|\bFAIL", re.IGNORECASE)
@@ -114,12 +116,12 @@ def problems(body: str, head_sha: str, author: str = "") -> list[str]:
         return []
     opened = body.count("<!--")
     comments = COMMENT.findall(body)
-    # Quoted markers can enclose visible text. Never skip a record between them.
-    if opened != len(comments) or any(map(REVIEWED.search, comments)):
+    # Quoted markers can enclose visible text. Never skip a decision between them.
+    if opened != len(comments) or any(map(DECIDES.search, comments)):
         return [
-            "The PR description has an unclosed or quoted HTML comment marker, or a review "
-            "record inside a comment, so the check cannot tell which text is visible. "
-            "Close or remove the comment, or reword it."
+            "The check cannot tell which text of the PR description is visible. Start each "
+            "HTML comment on its own line and close it. Do not quote comment markers, or put "
+            "a review record, verdict or ticked box inside a comment."
         ]
     body = COMMENT.sub("", body)
     material, non_material = ticks(body, MATERIAL_BOX), ticks(body, NON_MATERIAL_BOX)
