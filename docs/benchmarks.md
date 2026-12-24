@@ -6,29 +6,81 @@ Inspector call** for both 10 and 100 tables in the sandbox. Before
 same calls took 11 and 101 statements respectively. Each call still discovers
 objects first, then reads metadata in one batch for the selected schema.
 
-Filtering to the first and last table still takes four statements. Each name
-gets a targeted lookup under SQL Server's collation. Filtering can reduce
-returned data even when it takes more statements. A recognized permission
-denial on a batch key query triggers individual lookups, outside these counts.
+Filtered calls are slower than they need to be. Each name takes two statements,
+so filtering to 100 names takes 200. A prototype in the benchmark script needs
+two for up to 100 names that match exactly, and returned the same results. See
+[Filtered lookups](#filtered-lookups). A recognized permission denial on a batch
+key query triggers individual lookups, outside these counts.
 
 ## Local results
 
 Both SQLAlchemy versions issued the same number of statements per call. Times
-are median milliseconds over three calls on Python 3.12.9, pyodbc 5.5.0,
-Microsoft ODBC Driver 18.06.0001 and SQL Server 16.0.4335.5.
+are median milliseconds over three runs on Python 3.12.9, pyodbc 5.5.0,
+Microsoft ODBC Driver 18 and SQL Server 16.0.4335.5.
 
-| Tables in schema | Inspector call | Tables returned | Statements | 2.0.59 ms | 2.1.10 ms |
-| ---: | --- | ---: | ---: | ---: | ---: |
-| 10 | get_table_names | 10 | 1 | 19.24 | 22.00 |
-| 10 | get_multi_columns | 10 | 2 | 110.31 | 204.83 |
-| 10 | get_multi_columns | 2 | 4 | 64.17 | 70.22 |
-| 10 | get_multi_pk_constraint | 10 | 2 | 56.28 | 54.87 |
-| 10 | get_multi_pk_constraint | 2 | 4 | 118.08 | 82.40 |
-| 100 | get_table_names | 100 | 1 | 25.66 | 79.51 |
-| 100 | get_multi_columns | 100 | 2 | 249.40 | 149.09 |
-| 100 | get_multi_columns | 2 | 4 | 102.46 | 64.15 |
-| 100 | get_multi_pk_constraint | 100 | 2 | 109.69 | 91.52 |
-| 100 | get_multi_pk_constraint | 2 | 4 | 204.51 | 68.38 |
+The machine was busy with other work: the load average was 21 to 23 on four
+cores. Every case ran once per round, so the load affected all of them. Compare
+rows with each other and do not treat the times as expected latency.
+
+| Tables in schema | Inspector call | Statements | 2.0.59 ms | 2.1.10 ms |
+| ---: | --- | ---: | ---: | ---: |
+| 10 | get_table_names | 1 | 20 | 22 |
+| 10 | get_multi_columns | 2 | 67 | 70 |
+| 10 | get_multi_pk_constraint | 2 | 42 | 43 |
+| 100 | get_table_names | 1 | 22 | 20 |
+| 100 | get_multi_columns | 2 | 82 | 81 |
+| 100 | get_multi_pk_constraint | 2 | 71 | 70 |
+
+## Filtered lookups
+
+Filters on the 100-table schema. "Current" is the Inspector and "batched" is the
+prototype:
+
+| Call | Names | Current statements | Batched statements | Current ms (2.0.59 / 2.1.10) | Batched ms (2.0.59 / 2.1.10) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| get_multi_columns | 1 | 2 | 2 | 27 / 29 | 28 / 28 |
+| get_multi_columns | 2 | 4 | 2 | 56 / 56 | 29 / 29 |
+| get_multi_columns | 5 | 10 | 2 | 134 / 146 | 27 / 28 |
+| get_multi_columns | 10 | 20 | 2 | 273 / 274 | 31 / 32 |
+| get_multi_columns | 25 | 50 | 2 | 698 / 703 | 36 / 36 |
+| get_multi_columns | 100 | 200 | 2 | 3007 / 2694 | 58 / 59 |
+| get_multi_pk_constraint | 1 | 2 | 2 | 40 / 39 | 43 / 36 |
+| get_multi_pk_constraint | 2 | 4 | 2 | 79 / 76 | 52 / 52 |
+| get_multi_pk_constraint | 5 | 10 | 2 | 191 / 196 | 53 / 53 |
+| get_multi_pk_constraint | 10 | 20 | 2 | 404 / 407 | 54 / 53 |
+| get_multi_pk_constraint | 25 | 50 | 2 | 981 / 999 | 57 / 54 |
+| get_multi_pk_constraint | 100 | 200 | 2 | 4014 / 4213 | 74 / 73 |
+
+`MetaData.reflect()` has the same cost, because SQLAlchemy passes its selection
+to both calls as a filter. Reflecting 10 tables took 41 statements and about
+0.7 seconds. Selecting 25 of 100 took 101 statements and about 1.7 seconds.
+
+### Decision
+
+Batch filtered lookups in the dialect. One name costs the same as today, and two
+or more cost less. The change is tracked in
+[#51](https://github.com/tomanizer/linked-sqlserver-dialect/issues/51).
+
+The safe rule, as the prototype applies it:
+
+- Send bound names in an `IN` list, at most 100 at a time.
+- Use a batched row only if its name equals the requested name exactly. Only the
+  server knows its collation, so every other name, including a missing one, gets
+  today's targeted lookup.
+- Without a schema, if the matches span more than one schema, use targeted
+  lookups for all the names. They raise the ambiguity error.
+- Permission denials must fall back to individual lookups, as unfiltered key
+  calls do now. The prototype does not cover denials or key overrides.
+
+The script requires the prototype and the Inspector to agree on names that
+differ in case, duplicates, missing names, and names found in two schemas.
+
+Chunks of 100 stay well below SQL Server's limit of 2,100 parameters. In a
+separate manual check, one list of 2,000 names took 6.6 seconds, 2,090 took 12.4
+and 2,200 failed. A temporary table or a join to host data was not
+considered, because reflection only reads linked metadata.
+
+## Method and limits
 
 The script checks both inventories, column order and nullability, key names
 and key order before timing, then verifies each result again. It uses one
@@ -40,7 +92,7 @@ passed without host catalog reads during reflection.
 
 The count measures statements sent to the host. Server-side work and network
 trips between servers are invisible to this counter. The empty three-column
-tables, warm caches, fixed run order and small sample limit how well these times
+tables, warm caches, busy machine and small sample limit how well these times
 predict production latency or differences between SQLAlchemy versions.
 
 ## Reproduce
