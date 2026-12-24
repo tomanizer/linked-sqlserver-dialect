@@ -121,7 +121,7 @@ def batched(connection, method, schema, names):
             result[schema, name] = dialect._pk_from_rows(
                 [(row["COLUMN_NAME"], row["CONSTRAINT_NAME"]) for row in grouped[name]])
         elif grouped[name]:
-            result[schema, name] = dialect._columns_from_rows(grouped[name])
+            result[schema, name] = dialect._columns_from_rows(grouped[name], owner, name)
     return result
 
 
