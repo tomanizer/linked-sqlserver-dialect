@@ -14,8 +14,8 @@ referenced by tags that can move.
 Run the offline suite on SQLAlchemy 2.0.0 as well as the latest 2.0 and 2.1.
 Add a second linked server to the sandbox whose login can read tables but is
 denied key and view metadata. Check the fallbacks through the public
-Inspector and Table autoload in the live suite. Pin the actions in ci.yml to
-commit SHAs. Date the changelog before freezing a release commit.
+Inspector and Table autoload in the live suite. Pin the actions in every
+workflow to commit SHAs. Date the changelog before freezing a release commit.
 
 ## Consequences
 
