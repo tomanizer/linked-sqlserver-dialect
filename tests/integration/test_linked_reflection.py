@@ -149,6 +149,15 @@ def test_override_with_default_schema(inspectors):
     assert inspector.get_pk_constraint(TABLE, schema="archive")["constrained_columns"] == ["id"]
 
 
+def test_empty_metadata_selection(inspectors, linked_statements):
+    inspector, _ = inspectors
+    metadata = MetaData()
+    metadata.reflect(inspector.bind, only=[])
+    assert not metadata.tables
+    assert len(linked_statements) == 1
+    assert "[LS_REMOTE].[RemoteDb].[INFORMATION_SCHEMA].[TABLES]" in linked_statements[0]
+
+
 def test_ambiguous_table(inspectors):
     inspector, _ = inspectors
     for lookup in (inspector.get_columns, inspector.get_pk_constraint, inspector.has_table):

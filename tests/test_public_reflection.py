@@ -93,6 +93,7 @@ def connection(monkeypatch, request):
     # Construct the Engine directly to exclude host initialization probes.
     with engine.connect() as conn:
         conn.info["calls"] = calls
+        conn.info["remote"] = remote
         monkeypatch.setattr(conn, "execute", record)
         monkeypatch.setattr(conn, "exec_driver_sql", record)
         yield conn
@@ -223,6 +224,36 @@ def test_metadata_reflect(connection):
         metadata.reflect(connection, schema="dbo", only=["widget", "overridden"])
     assert_widget(metadata.tables["dbo.widget"])
     assert metadata.tables["dbo.overridden"].primary_key.columns.keys() == ["virtual_id"]
+
+
+@pytest.mark.parametrize("connection", [None], indirect=True)
+@pytest.mark.parametrize("only", [[], lambda name, metadata: False])
+def test_metadata_empty_selection(connection, only):
+    metadata = sa.MetaData()
+    metadata.reflect(connection, only=only)
+    assert not metadata.tables
+    assert len(connection.info["calls"]) == 1  # Only the initial inventory.
+
+
+@pytest.mark.parametrize("connection", [None], indirect=True)
+@pytest.mark.parametrize("size", [1, 101])
+def test_metadata_subset_excludes_ambiguous_objects(connection, size):
+    names = [f"selected_{i}" for i in range(size)]
+    remote = connection.info["remote"]
+    for name in names:
+        remote["dbo", name] = ("BASE TABLE", ["tenant_id", "id"])
+    metadata = sa.MetaData()
+    with pytest.warns(sa.exc.SAWarning, match="foreign keys.*indexes"):
+        metadata.reflect(connection, only=names)
+    assert set(metadata.tables) == set(names)
+    for name in names:
+        assert metadata.tables[name].primary_key.columns.keys() == ["tenant_id", "id"]
+    if size == 101:
+        # SQLAlchemy may drop a large filter. Keep the two batched lookups.
+        assert len(connection.info["calls"]) == 5
+
+    with pytest.raises(sa.exc.InvalidRequestError, match="Ambiguous linked object"):
+        sa.MetaData().reflect(connection, only=[*names, "widget"])
 
 
 def test_metadata_reflect_with_views(connection):
