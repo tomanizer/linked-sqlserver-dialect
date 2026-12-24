@@ -1,34 +1,52 @@
-# Proposed 0.3 milestone — reliable linked reflection
+# Linked reflection roadmap
 
-A caller inspecting a linked table should get its remote metadata or a clear
-error, even when the host has a different table with the same name. Prove this
-for the supported SQLAlchemy versions before adding indexes, foreign keys or ORM
-features. Ordinary SELECT and DDL routing remain outside this milestone.
+Use [GitHub Issues](https://github.com/tomanizer/linked-sqlserver-dialect/issues)
+for live status and [the coordinator guide](kickoff.md) to resume a run.
+The [initial briefs](todo.md) record the first milestone.
 
-## Why now
+## What to preserve
 
-The package accepts SQLAlchemy >=2.0. On the audited 2.1.10 installation,
-MSDialect supplies get_multi_columns, get_multi_pk_constraint and has_table.
-The first two have their own fetch paths. Passing tests of LinkedMSDialect's
-single-object methods do not establish what Inspector or Table autoload will do.
-Also, omitting schema currently drops TABLE_SCHEMA filters. Duplicate names can
-mix columns or keys. Broad exception handlers can conceal unrelated failures.
+The 0.3 work established linked Inspector reads, schema disambiguation,
+best-effort keys and partial autoload. The [reflection matrix](../docs/reflection-matrix.md)
+records the checks against colliding host and linked objects. Ordinary SQL
+and DDL, including checkfirst, must still use the host. The live fixture
+must distinguish host and remote markers and verify ordered composite keys.
+An unsupported lookup must never fall back to the host catalog.
 
-## Sequence and decision points
+## Next release
 
-1. Land the pending local cleanup and workflow through review. Record the merged
-   base SHA. Use [A and B](todo.md) to measure client behavior and prepare a
-   database fixture independently.
-2. Review the evidence. Recommended policy for C is to preserve unique matches,
-   reject ambiguous single-object lookups and require an explicit schema to
-   disambiguate. Keep listing behavior compatible. Decide how missing objects
-   and inaccessible metadata should appear before approving changed behavior.
-3. Implement C, D and E serially because they share base.py. If A reveals
-   host reads, prioritize a failing regression and a targeted fix before a
-   release. Do not silently cap dependencies or claim full autoload support.
-4. Run F against both SQLAlchemy lines. Release only with verified remote
-   results, documented limitations and explicit maintainer approval. Defer
-   performance work until query counts have been measured.
+1. **Bound full-schema costs** ([#27](https://github.com/tomanizer/linked-sqlserver-dialect/issues/27)).
+   The [benchmark](../docs/benchmarks.md) baseline was 101 host statements
+   per unfiltered column or primary key call for 100 tables. Target at most
+   two per call at 10 and 100 tables on both SQLAlchemy lines. Preserve
+   schema handling, collation, overrides and error behaviour. Track statement
+   counts separately from timings.
+2. **Exercise the installed package** ([#29](https://github.com/tomanizer/linked-sqlserver-dialect/issues/29)).
+   In CI load the dialect by its entry point from a built wheel outside the
+   checkout. Require the live suite to run without skips on both lines.
+   This work can proceed independently of the query changes.
+3. **Preserve explicit selections** ([#30](https://github.com/tomanizer/linked-sqlserver-dialect/issues/30)).
+   After #27, cover empty and large MetaData selections in the presence of
+   excluded duplicate names. Require an error for a selected ambiguous name.
+   Recheck private reflection hooks when upgrading SQLAlchemy.
+4. **Prepare a candidate** from the reviewed, green merged commit. Follow
+   [the release checks](kickoff.md#release-checks). Confirm the unpublished
+   version is still available. Keep previously reviewed artifacts separate.
+   Publication is a distinct maintainer decision.
+
+## After the pilot
+
+- Measure filtered lookups with large selections. Consider bounded batches
+  only if server-side collation, requested spelling, ordering and parameter
+  limits can be preserved. Compare metadata with single-object calls.
+- Before extending autoload, test whether four-part INFORMATION_SCHEMA can
+  describe foreign keys including composite order and referenced schemas
+  under limited permissions. Evaluate index coverage separately. Require
+  evidence for each feature before changing the unsupported contract. If a
+  different metadata source is necessary, bring that decision to the maintainer.
+- Review installation failures, unexpected warnings, host reads and query
+  counts with a consenting pilot user before broader adoption. Evaluate
+  Trusted Publishing separately with a maintainer-approved permissions plan.
 
 ## GitHub operating model
 
@@ -46,32 +64,9 @@ Keep a single writer for queue state, especially when workers share a login.
 | agent:blocked | Coordinator records failed check or decision, next owner and resume condition |
 | agent:review | Coordinator links the PR and hands evidence to an independent reviewer |
 
-Use exactly one state label per open task. Close on merge. Public submissions
-start untrusted. Only a maintainer or trusted coordinator can authorize dispatch.
-At each dispatch cycle reconcile active runs and PRs first. Dispatch ready
-tasks in A–F order up to two active implementations with disjoint file sets.
-After two failed attempts at the same check, attach sanitized logs and block.
-If a run disappears, inspect its branch, PR and last commit before reassigning.
-Rebase or restart from the merged dependency when needed. Remove only merged,
-clean worktrees after verifying there are no unique changes.
-
-## Controls to enable before unattended execution
-
-- Protect main against direct pushes, force pushes and deletion. Require PRs
-  and the actual passing CI job names observed on a trial PR. Keep merge
-  authority with the maintainer. For a solo maintainer, check who can approve
-  bot-authored PRs before requiring a separate GitHub approval.
-- Give workers branch and PR access only where available. Keep settings,
-  release tokens and queue administration separate. Never provide repository
-  secrets to untrusted PR code. Review workflow changes manually.
-- Start with manual dispatch using the brief below. Labels alone launch no
-  workers. After two successful handoffs, consider a scheduled coordinator
-  with serialized runs, a cost limit and a pause switch. Disable new dispatch
-  if the baseline fails or the coordinator cannot confirm current ownership.
-
-## Dispatch brief
-
-> Work on issue #NUMBER as RUN_ID at BASE_SHA. Follow AGENTS.md and the assigned
-> file boundaries. Reproduce, implement and verify each criterion. Return the
-> commit, test evidence, skipped checks and remaining risks. Publication scope
-> is LOCAL_ONLY unless separately granted. Stop before merge or release.
+Use exactly one state label per open task. Close on merge. Reconcile runs
+and PRs before every dispatch. Assign at most two independent implementations
+with disjoint files. After two failed attempts at the same check, attach
+sanitized evidence, mark the issue blocked and record the next action.
+Inspect a missing worker's branch, last commit and PR before reassignment.
+Keep release credentials away from workers and PR code.
