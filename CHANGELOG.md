@@ -14,6 +14,22 @@
   spelling wins. `_pk_overrides` keeps the configured spelling instead of
   lowercase. See [the remaining limit](README.md#primary-keys-missing-pks) for
   case-sensitive linked databases.
+- `linked_server`, `database` and `schema` in `connect_args` are no longer
+  ignored when the URL sets a target. `connect_args` wins for each setting, and
+  a target can be split between the two. **Before upgrading, check any engine
+  that sets different values in both places, because it will read from the
+  `connect_args` target.** See [how settings combine](README.md#how-settings-combine).
+- `connect_args` settings apply once per engine, so `dispose()` and new
+  connections no longer undo a runtime key override.
+- Linked server and database names can contain colons.
+
+### Changed
+
+- Settings that were silently ignored or garbled now raise. This covers linked
+  settings without both `linked_server` and `database` (at the first connection,
+  even for ordinary SQL), repeated URL parameters, names that are not strings,
+  `pk_overrides` entries without a table or columns, and values that a
+  `do_connect` listener changes after the first connection.
 
 ## 0.3.0 (2026-12-24)
 

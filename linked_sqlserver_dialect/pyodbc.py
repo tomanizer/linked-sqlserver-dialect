@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from sqlalchemy.engine import URL
 
-from .base import LinkedMSDialect, LinkedServerConfig, _parse_pk_overrides
+from .base import LinkedMSDialect, _take_settings
 
 
 class LinkedMSDialect_pyodbc(LinkedMSDialect):
@@ -14,17 +14,12 @@ class LinkedMSDialect_pyodbc(LinkedMSDialect):
         # pyodbc.connect(). Keep everything else as normal for MSSQL+pyodbc.
         q = dict(url.query)
 
-        linked_server = q.pop("linked_server", None)
-        database = q.pop("database", None)
-        schema = q.pop("schema", None)
-        pk_overrides = q.pop("pk_overrides", None)
-
-        if linked_server and database and self._linked_cfg is None:
-            self._linked_cfg = LinkedServerConfig(
-                str(linked_server), str(database), str(schema) if schema else None
-            )
-        if pk_overrides:
-            self._pk_overrides.update(_parse_pk_overrides(pk_overrides))
+        settings = _take_settings(q)
+        for name, value in settings.items():
+            if not isinstance(value, str):
+                # Never show the value or the URL, which can hold a password.
+                raise ValueError(f"URL parameter {name!r} must be given only once")
+        self._apply_settings("URL", settings)
 
         # Rebuild URL with remaining query params.
         url = url.set(query=q)
