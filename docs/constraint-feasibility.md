@@ -193,10 +193,23 @@ done
 unset FK_PASSWORD
 ```
 
-The first run prints the catalog's own answer. The second prints the linked
-results and ends with `Linked constraint evidence matches.` Any difference from
-the results on this page stops the script with an error. The SQLAlchemy
-prototype and timings are not part of the script.
+The sql2 run ends with `Remote catalog matches.` and the sql1 run with
+`Linked constraint evidence matches.` Both compare their results with one shared
+set of expected values, and any difference stops the script with an error.
+
+| Run | Checked against expected values |
+| --- | --- |
+| sql2, from `sys.*` | Column order trials, foreign key pairs, referenced key names, delete and update rules, disabled and untrusted flags, ordered columns of every primary key and unique constraint, and all index properties of `fk_a.indexed` |
+| sql1, for each of the seven logins | Visible tables, foreign key pairs, referenced key names, delete and update rules, ordered columns of every primary key and unique constraint, and the counts in the permissions table |
+
+Generated primary key names are compared only by their `PK__` prefix. The trials
+check that SQL Server rejected a mismatched order, but accept either error 1776
+or the general error 1750 that follows it.
+
+These findings came from separate manual checks that the script does not repeat:
+dropping or recreating a referenced index, the text of the `INFORMATION_SCHEMA`
+view definitions, the MSSQL dialect connected directly to sql2, linked reads of
+`sys.*`, the SQLAlchemy prototype and the timings.
 
 Tested on SQL Server 2022 CU28 GDR (16.0.4335.5) on Linux with the MSOLEDBSQL
 provider, ODBC Driver 18, pyodbc 5.5.0 and Python 3.12. Not tested: other SQL

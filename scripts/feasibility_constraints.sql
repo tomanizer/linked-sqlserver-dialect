@@ -22,6 +22,64 @@ FROM sys.tables WHERE SCHEMA_NAME(schema_id) IN (N'fk_a', N'fk_b');
 EXEC(@sql);
 IF SCHEMA_ID(N'fk_a') IS NULL EXEC(N'CREATE SCHEMA fk_a AUTHORIZATION dbo');
 IF SCHEMA_ID(N'fk_b') IS NULL EXEC(N'CREATE SCHEMA fk_b AUTHORIZATION dbo');
+
+-- Expected values, compared with sys.* on sql2 and with linked results on sql1.
+-- ref_tab and ref_col are the true target. linked is what the views resolve to.
+CREATE TABLE #expected_pairs (fk nvarchar(300), position int, tab nvarchar(300), col sysname,
+  ref_tab nvarchar(300), ref_col sysname, linked nvarchar(400) NULL);
+INSERT #expected_pairs VALUES
+  (N'fk_a.FK_clash', 1, N'fk_a.child_clash', N'x', N'fk_a.parent_ix', N'code2', N'fk_a.decoy.wrong'),
+  (N'fk_a.FK_cross', 1, N'fk_a.child_cross', N'x', N'fk_b.parent_uq', N'd', N'fk_b.parent_uq.d'),
+  (N'fk_a.FK_cross', 2, N'fk_a.child_cross', N'y', N'fk_b.parent_uq', N'c', N'fk_b.parent_uq.c'),
+  (N'fk_a.FK_default', 1, N'fk_a.child_default', N'x', N'fk_b.parent_uq', N'id', N'fk_b.parent_uq.id'),
+  (N'fk_a.FK_disabled', 1, N'fk_a.child_off', N'y', N'fk_a.node', N'id', N'fk_a.node.id'),
+  (N'fk_a.FK_dup', 1, N'fk_a.child_same', N'x', N'fk_a.parent_pk', N'a', N'fk_a.parent_pk.a'),
+  (N'fk_a.FK_dup', 2, N'fk_a.child_same', N'y', N'fk_a.parent_pk', N'b', N'fk_a.parent_pk.b'),
+  (N'fk_a.FK_index', 1, N'fk_a.child_index', N'x', N'fk_a.parent_ix', N'code', NULL),
+  (N'fk_a.FK_reversed', 1, N'fk_a.child_reversed', N'y', N'fk_a.parent_pk', N'a', N'fk_a.parent_pk.a'),
+  (N'fk_a.FK_reversed', 2, N'fk_a.child_reversed', N'x', N'fk_a.parent_pk', N'b', N'fk_a.parent_pk.b'),
+  (N'fk_a.FK_ring_one', 1, N'fk_a.ring_one', N'other', N'fk_a.ring_two', N'id', N'fk_a.ring_two.id'),
+  (N'fk_a.FK_ring_two', 1, N'fk_a.ring_two', N'other', N'fk_a.ring_one', N'id', N'fk_a.ring_one.id'),
+  (N'fk_a.FK_self', 1, N'fk_a.node', N'up', N'fk_a.node', N'id', N'fk_a.node.id'),
+  (N'fk_a.FK_untrusted', 1, N'fk_a.child_off', N'x', N'fk_a.node', N'id', N'fk_a.node.id'),
+  (N'fk_b.FK_dup', 1, N'fk_b.child_dup', N'x', N'fk_b.parent_uq', N'id', N'fk_b.parent_uq.id');
+
+-- Generated primary key names (PK__table__hash) are shortened to PK__ throughout.
+CREATE TABLE #expected_rules (fk nvarchar(300), ref_schema sysname, ref_name sysname,
+  on_delete varchar(11), on_update varchar(11), is_disabled bit, is_not_trusted bit);
+INSERT #expected_rules VALUES
+  (N'fk_a.FK_clash', N'fk_a', N'UX_clash', 'NO ACTION', 'NO ACTION', 0, 0),
+  (N'fk_a.FK_cross', N'fk_b', N'UQ_parent', 'NO ACTION', 'NO ACTION', 0, 0),
+  (N'fk_a.FK_default', N'fk_b', N'PK__', 'SET DEFAULT', 'NO ACTION', 0, 0),
+  (N'fk_a.FK_disabled', N'fk_a', N'PK_node', 'NO ACTION', 'NO ACTION', 1, 1),
+  (N'fk_a.FK_dup', N'fk_a', N'PK_parent', 'NO ACTION', 'NO ACTION', 0, 0),
+  (N'fk_a.FK_index', N'fk_a', N'UX_plain', 'NO ACTION', 'NO ACTION', 0, 0),
+  (N'fk_a.FK_reversed', N'fk_a', N'PK_parent', 'NO ACTION', 'NO ACTION', 0, 0),
+  (N'fk_a.FK_ring_one', N'fk_a', N'PK__', 'NO ACTION', 'NO ACTION', 0, 0),
+  (N'fk_a.FK_ring_two', N'fk_a', N'PK__', 'NO ACTION', 'NO ACTION', 0, 0),
+  (N'fk_a.FK_self', N'fk_a', N'PK_node', 'NO ACTION', 'NO ACTION', 0, 0),
+  (N'fk_a.FK_untrusted', N'fk_a', N'PK_node', 'NO ACTION', 'NO ACTION', 0, 1),
+  (N'fk_b.FK_dup', N'fk_b', N'PK__', 'CASCADE', 'SET NULL', 0, 0);
+
+-- Every primary key and unique constraint, with its columns in key order.
+CREATE TABLE #expected_keys (tab nvarchar(300), kind varchar(11), con nvarchar(300), position int, col sysname);
+INSERT #expected_keys VALUES
+  (N'fk_a.parent_pk', 'PRIMARY KEY', N'PK_parent', 1, N'a'),
+  (N'fk_a.parent_pk', 'PRIMARY KEY', N'PK_parent', 2, N'b'),
+  (N'fk_b.parent_uq', 'PRIMARY KEY', N'PK__', 1, N'id'),
+  (N'fk_b.parent_uq', 'UNIQUE', N'UQ_parent', 1, N'd'),
+  (N'fk_b.parent_uq', 'UNIQUE', N'UQ_parent', 2, N'c'),
+  (N'fk_a.parent_ix', 'PRIMARY KEY', N'PK__', 1, N'id'),
+  (N'fk_a.decoy', 'PRIMARY KEY', N'PK__', 1, N'id'),
+  (N'fk_a.decoy', 'UNIQUE', N'UX_clash', 1, N'wrong'),
+  (N'fk_a.node', 'PRIMARY KEY', N'PK_node', 1, N'id'),
+  (N'fk_a.ring_one', 'PRIMARY KEY', N'PK__', 1, N'id'),
+  (N'fk_a.ring_two', 'PRIMARY KEY', N'PK__', 1, N'id'),
+  (N'fk_a.indexed', 'PRIMARY KEY', N'PK_indexed', 1, N'id'),
+  (N'fk_a.indexed', 'UNIQUE', N'UQ_indexed', 1, N'u2'),
+  (N'fk_a.indexed', 'UNIQUE', N'UQ_indexed', 2, N'u1'),
+  (N'fk_a.indexed', 'UNIQUE', N'UQ_disabled', 1, N'v'),
+  (N'fk_a.indexed', 'UNIQUE', N'UQ_disabled', 2, N'id');
 GO
 
 -- ===== RemoteDb on sql2 =====
@@ -174,38 +232,79 @@ GO
 
 -- Oracle: the catalog's own column pairs, read directly on sql2.
 SELECT s.name + N'.' + f.name AS fk, k.constraint_column_id AS position,
-  p.name + N'.' + pc.name AS referencing,
-  rs.name + N'.' + r.name + N'.' + rc.name AS referenced, i.name AS key_index,
-  f.delete_referential_action_desc AS on_delete,
-  f.update_referential_action_desc AS on_update,
+  ps.name + N'.' + p.name AS tab, pc.name AS col,
+  rs.name + N'.' + r.name AS ref_tab, rc.name AS ref_col, rs.name AS ref_schema,
+  CASE WHEN i.name LIKE N'PK[_][_]%' THEN N'PK__' ELSE i.name END AS ref_name,
+  REPLACE(f.delete_referential_action_desc, '_', ' ') COLLATE DATABASE_DEFAULT AS on_delete,
+  REPLACE(f.update_referential_action_desc, '_', ' ') COLLATE DATABASE_DEFAULT AS on_update,
   f.is_disabled, f.is_not_trusted
 INTO #oracle
 FROM sys.foreign_keys f
 JOIN sys.schemas s ON s.schema_id = f.schema_id
 JOIN sys.foreign_key_columns k ON k.constraint_object_id = f.object_id
 JOIN sys.tables p ON p.object_id = k.parent_object_id
+JOIN sys.schemas ps ON ps.schema_id = p.schema_id
 JOIN sys.columns pc ON pc.object_id = k.parent_object_id AND pc.column_id = k.parent_column_id
 JOIN sys.tables r ON r.object_id = k.referenced_object_id
 JOIN sys.schemas rs ON rs.schema_id = r.schema_id
 JOIN sys.columns rc ON rc.object_id = k.referenced_object_id AND rc.column_id = k.referenced_column_id
 JOIN sys.indexes i ON i.object_id = f.referenced_object_id AND i.index_id = f.key_index_id
 WHERE s.name IN (N'fk_a', N'fk_b');
-IF NOT EXISTS (SELECT 1 FROM #oracle
-    WHERE fk = N'fk_a.FK_clash' AND referenced = N'fk_a.parent_ix.code2')
-  THROW 51103, 'The catalog does not resolve FK_clash to parent_ix', 1;
-SELECT CONVERT(varchar(18), fk) AS fk, position, CONVERT(varchar(20), referencing) AS referencing,
-  CONVERT(varchar(22), referenced) AS referenced, CONVERT(varchar(32), key_index) AS key_index,
+SELECT CONVERT(varchar(18), fk) AS fk, position, CONVERT(varchar(24), tab + N'.' + col) AS referencing,
+  CONVERT(varchar(22), ref_tab + N'.' + ref_col) AS referenced, CONVERT(varchar(10), ref_name) AS ref_name,
   CONVERT(varchar(11), on_delete) AS on_delete, CONVERT(varchar(11), on_update) AS on_update,
   is_disabled, is_not_trusted
 FROM #oracle ORDER BY fk, position;
 
-SELECT CONVERT(varchar(14), i.name) AS index_name, i.is_unique, i.is_primary_key,
+SELECT s.name + N'.' + t.name AS tab, i.name, i.is_unique, i.is_primary_key,
   i.is_unique_constraint, i.has_filter, i.is_disabled, c.key_ordinal,
-  CONVERT(varchar(4), COL_NAME(c.object_id, c.column_id)) AS col,
-  c.is_descending_key, c.is_included_column
+  COL_NAME(c.object_id, c.column_id) AS col, c.is_descending_key, c.is_included_column
+INTO #oracle_indexes
 FROM sys.indexes i JOIN sys.index_columns c ON c.object_id = i.object_id AND c.index_id = i.index_id
-WHERE i.object_id = OBJECT_ID(N'fk_a.indexed')
-ORDER BY i.index_id, c.index_column_id;
+JOIN sys.tables t ON t.object_id = i.object_id JOIN sys.schemas s ON s.schema_id = t.schema_id
+WHERE s.name IN (N'fk_a', N'fk_b');
+SELECT CONVERT(varchar(14), name) AS index_name, is_unique, is_primary_key, is_unique_constraint,
+  has_filter, is_disabled, key_ordinal, CONVERT(varchar(4), col) AS col,
+  is_descending_key, is_included_column
+FROM #oracle_indexes WHERE tab = N'fk_a.indexed' ORDER BY name, is_included_column, key_ordinal;
+
+IF EXISTS (SELECT fk, position, tab, col, ref_tab, ref_col FROM #oracle
+           EXCEPT SELECT fk, position, tab, col, ref_tab, ref_col FROM #expected_pairs)
+   OR EXISTS (SELECT fk, position, tab, col, ref_tab, ref_col FROM #expected_pairs
+              EXCEPT SELECT fk, position, tab, col, ref_tab, ref_col FROM #oracle)
+  THROW 51103, 'Catalog foreign key pairs differ from the expected values', 1;
+
+IF EXISTS (SELECT fk, ref_schema, ref_name, on_delete, on_update, is_disabled, is_not_trusted FROM #oracle
+           EXCEPT SELECT * FROM #expected_rules)
+   OR EXISTS (SELECT * FROM #expected_rules
+              EXCEPT SELECT fk, ref_schema, ref_name, on_delete, on_update, is_disabled, is_not_trusted FROM #oracle)
+  THROW 51104, 'Catalog foreign key rules differ from the expected values', 1;
+
+SELECT tab, CASE is_primary_key WHEN 1 THEN 'PRIMARY KEY' ELSE 'UNIQUE' END AS kind,
+  CASE WHEN name LIKE N'PK[_][_]%' THEN N'PK__' ELSE name END AS con, key_ordinal AS position, col
+INTO #oracle_keys FROM #oracle_indexes WHERE is_primary_key = 1 OR is_unique_constraint = 1;
+IF EXISTS (SELECT * FROM #oracle_keys EXCEPT SELECT * FROM #expected_keys)
+   OR EXISTS (SELECT * FROM #expected_keys EXCEPT SELECT * FROM #oracle_keys)
+  THROW 51105, 'Catalog key columns differ from the expected values', 1;
+
+-- The properties that INFORMATION_SCHEMA loses.
+DECLARE @indexes TABLE (name sysname, is_unique bit, has_filter bit, is_disabled bit,
+  position int, col sysname, descending bit, included bit);
+INSERT @indexes VALUES
+  (N'PK_indexed', 1, 0, 0, 1, N'id', 0, 0),
+  (N'UQ_indexed', 1, 0, 0, 1, N'u2', 1, 0), (N'UQ_indexed', 1, 0, 0, 2, N'u1', 0, 0),
+  (N'UQ_disabled', 1, 0, 1, 1, N'v', 0, 0), (N'UQ_disabled', 1, 0, 1, 2, N'id', 0, 0),
+  (N'IX_unique', 1, 0, 0, 1, N'v', 0, 0),
+  (N'IX_composite', 0, 0, 0, 1, N'u1', 0, 0), (N'IX_composite', 0, 0, 0, 2, N'v', 1, 0),
+  (N'IX_composite', 0, 0, 0, 0, N'w', 0, 1), (N'IX_filtered', 1, 1, 0, 1, N'w', 0, 0);
+IF EXISTS (SELECT name, is_unique, has_filter, is_disabled, key_ordinal, col, is_descending_key,
+             is_included_column FROM #oracle_indexes WHERE tab = N'fk_a.indexed'
+           EXCEPT SELECT * FROM @indexes)
+   OR EXISTS (SELECT * FROM @indexes
+              EXCEPT SELECT name, is_unique, has_filter, is_disabled, key_ordinal, col, is_descending_key,
+                is_included_column FROM #oracle_indexes WHERE tab = N'fk_a.indexed')
+  THROW 51106, 'Catalog index properties differ from the expected values', 1;
+PRINT 'Remote catalog matches.';
 GO
 SET NOEXEC OFF;
 GO
@@ -227,7 +326,7 @@ INSERT @servers VALUES
   (N'LS_FK_NONE', N'fk_none');
 
 CREATE TABLE #tables (ls sysname, tab nvarchar(300));
-CREATE TABLE #constraints (ls sysname, tab nvarchar(300), name sysname, kind varchar(11));
+CREATE TABLE #constraints (ls sysname, tab nvarchar(300), con nvarchar(300), kind varchar(11));
 CREATE TABLE #keys (ls sysname, con nvarchar(300), tab nvarchar(300), position int, col sysname NULL);
 CREATE TABLE #refs (ls sysname, fk nvarchar(300), ref_schema sysname NULL, ref_name sysname NULL,
   on_update varchar(11), on_delete varchar(11));
@@ -248,7 +347,8 @@ BEGIN
   SET @sql = REPLACE(N'
 INSERT #tables SELECT @ls, TABLE_SCHEMA + N''.'' + TABLE_NAME FROM ~[TABLES]
 WHERE TABLE_SCHEMA IN (N''fk_a'', N''fk_b'');
-INSERT #constraints SELECT @ls, TABLE_SCHEMA + N''.'' + TABLE_NAME, CONSTRAINT_NAME, CONSTRAINT_TYPE
+INSERT #constraints SELECT @ls, TABLE_SCHEMA + N''.'' + TABLE_NAME,
+  CONSTRAINT_SCHEMA + N''.'' + CONSTRAINT_NAME, CONSTRAINT_TYPE
 FROM ~[TABLE_CONSTRAINTS] WHERE CONSTRAINT_SCHEMA IN (N''fk_a'', N''fk_b'');
 INSERT #keys SELECT @ls, CONSTRAINT_SCHEMA + N''.'' + CONSTRAINT_NAME, TABLE_SCHEMA + N''.'' + TABLE_NAME,
   ORDINAL_POSITION, COLUMN_NAME
@@ -283,39 +383,71 @@ SELECT s.name AS ls,
   (SELECT COUNT(*) FROM #keys k WHERE k.ls = s.name) AS key_columns
 INTO #counts FROM @servers s;
 SELECT CONVERT(varchar(14), ls) AS ls, tables, fks, uniques, key_columns FROM #counts ORDER BY ls;
-SELECT CONVERT(varchar(16), con) AS con, position, CONVERT(varchar(4), col) AS col
-FROM #keys WHERE ls = N'LS_FK_SELECT' AND tab = N'fk_a.indexed' ORDER BY con, position;
+SELECT k.ls, k.tab, c.kind,
+  CASE WHEN PARSENAME(k.con, 1) LIKE N'PK[_][_]%' THEN N'PK__' ELSE PARSENAME(k.con, 1) END AS con,
+  k.position, k.col
+INTO #linked_keys
+FROM #keys k JOIN #constraints c ON c.ls = k.ls AND c.con = k.con AND c.tab = k.tab
+WHERE c.kind IN ('PRIMARY KEY', 'UNIQUE');
+SELECT CONVERT(varchar(14), ls) AS ls, CONVERT(varchar(16), tab) AS tab, kind,
+  CONVERT(varchar(12), con) AS con, position, CONVERT(varchar(6), col) AS col
+FROM #linked_keys ORDER BY ls, tab, kind, con, position;
 
--- Every pair matches the oracle printed on sql2 except the two marked rows.
-DECLARE @expected TABLE (fk nvarchar(300), position int, referencing nvarchar(300), referenced nvarchar(400) NULL);
-INSERT @expected VALUES
-  (N'fk_a.FK_cross', 1, N'fk_a.child_cross.x', N'fk_b.parent_uq.d'),
-  (N'fk_a.FK_cross', 2, N'fk_a.child_cross.y', N'fk_b.parent_uq.c'),
-  (N'fk_a.FK_default', 1, N'fk_a.child_default.x', N'fk_b.parent_uq.id'),
-  (N'fk_a.FK_disabled', 1, N'fk_a.child_off.y', N'fk_a.node.id'),
-  (N'fk_a.FK_dup', 1, N'fk_a.child_same.x', N'fk_a.parent_pk.a'),
-  (N'fk_a.FK_dup', 2, N'fk_a.child_same.y', N'fk_a.parent_pk.b'),
-  (N'fk_a.FK_reversed', 1, N'fk_a.child_reversed.y', N'fk_a.parent_pk.a'),
-  (N'fk_a.FK_reversed', 2, N'fk_a.child_reversed.x', N'fk_a.parent_pk.b'),
-  (N'fk_a.FK_ring_one', 1, N'fk_a.ring_one.other', N'fk_a.ring_two.id'),
-  (N'fk_a.FK_ring_two', 1, N'fk_a.ring_two.other', N'fk_a.ring_one.id'),
-  (N'fk_a.FK_self', 1, N'fk_a.node.up', N'fk_a.node.id'),
-  (N'fk_a.FK_untrusted', 1, N'fk_a.child_off.x', N'fk_a.node.id'),
-  (N'fk_b.FK_dup', 1, N'fk_b.child_dup.x', N'fk_b.parent_uq.id'),
-  (N'fk_a.FK_index', 1, N'fk_a.child_index.x', NULL),              -- really parent_ix.code
-  (N'fk_a.FK_clash', 1, N'fk_a.child_clash.x', N'fk_a.decoy.wrong'); -- really parent_ix.code2
-IF EXISTS (SELECT 1 FROM (VALUES (N'LS_FK_SELECT'), (N'LS_FK_DEFINER')) AS v(ls)
-    WHERE EXISTS (SELECT fk, position, referencing, referenced FROM #pairs WHERE ls = v.ls
-                  EXCEPT SELECT * FROM @expected)
-       OR EXISTS (SELECT * FROM @expected
-                  EXCEPT SELECT fk, position, referencing, referenced FROM #pairs WHERE ls = v.ls))
-  THROW 51110, 'Linked foreign key pairs differ from the recorded evidence', 1;
+-- The tables each login should see. The other two logins should see none.
+CREATE TABLE #visible (ls sysname, tab nvarchar(300));
+INSERT #visible SELECT v.ls, t.tab
+FROM (VALUES (N'LS_FK_SELECT'), (N'LS_FK_DEFINER')) AS v(ls)
+CROSS JOIN (VALUES
+  (N'fk_a.parent_pk'), (N'fk_b.parent_uq'), (N'fk_a.parent_ix'), (N'fk_a.decoy'),
+  (N'fk_a.child_same'), (N'fk_a.child_reversed'), (N'fk_a.child_cross'), (N'fk_a.child_index'),
+  (N'fk_a.child_clash'), (N'fk_b.child_dup'), (N'fk_a.child_default'), (N'fk_a.node'),
+  (N'fk_a.ring_one'), (N'fk_a.ring_two'), (N'fk_a.child_off'), (N'fk_a.indexed'),
+  (N'fk_a.bare')) AS t(tab);
+INSERT #visible VALUES
+  (N'LS_FK_CHILD', N'fk_a.child_same'), (N'LS_FK_CHILD', N'fk_a.child_cross'),
+  (N'LS_FK_CHILD', N'fk_a.child_index'), (N'LS_FK_PARENT', N'fk_a.parent_pk'),
+  (N'LS_FK_COLUMN', N'fk_a.child_same'), (N'LS_FK_COLUMN', N'fk_a.parent_pk'),
+  (N'LS_FK_COLUMN', N'fk_a.indexed');
+IF EXISTS (SELECT * FROM #tables EXCEPT SELECT * FROM #visible)
+   OR EXISTS (SELECT * FROM #visible EXCEPT SELECT * FROM #tables)
+  THROW 51109, 'Visible linked tables differ from the expected values', 1;
+
+-- For every login, a visible table shows all its keys. An invisible referenced
+-- table leaves the foreign key and its rules, with a NULL target.
+SELECT v.ls, e.fk, e.position, e.tab + N'.' + e.col AS referencing,
+  CASE WHEN r.tab IS NOT NULL THEN e.linked END AS referenced
+INTO #want_pairs
+FROM #expected_pairs e JOIN #visible v ON v.tab = e.tab
+LEFT JOIN #visible r ON r.ls = v.ls AND r.tab = e.ref_tab;
+IF EXISTS (SELECT * FROM #pairs EXCEPT SELECT * FROM #want_pairs)
+   OR EXISTS (SELECT * FROM #want_pairs EXCEPT SELECT * FROM #pairs)
+  THROW 51110, 'Linked foreign key pairs differ from the expected values', 1;
+
+SELECT v.ls, e.fk, CASE WHEN r.tab IS NOT NULL THEN e.ref_schema END AS ref_schema,
+  CASE WHEN r.tab IS NOT NULL THEN e.ref_name END AS ref_name, e.on_delete, e.on_update
+INTO #want_refs
+FROM #expected_rules e JOIN #expected_pairs p ON p.fk = e.fk AND p.position = 1
+JOIN #visible v ON v.tab = p.tab
+LEFT JOIN #visible r ON r.ls = v.ls AND r.tab = p.ref_tab;
+SELECT ls, fk, ref_schema, CASE WHEN ref_name LIKE N'PK[_][_]%' THEN N'PK__' ELSE ref_name END AS ref_name,
+  on_delete, on_update
+INTO #linked_refs FROM #refs;
+IF EXISTS (SELECT * FROM #linked_refs EXCEPT SELECT * FROM #want_refs)
+   OR EXISTS (SELECT * FROM #want_refs EXCEPT SELECT * FROM #linked_refs)
+  THROW 51115, 'Linked referenced keys or rules differ from the expected values', 1;
+
+IF EXISTS (SELECT * FROM #linked_keys
+           EXCEPT SELECT v.ls, e.* FROM #expected_keys e JOIN #visible v ON v.tab = e.tab)
+   OR EXISTS (SELECT v.ls, e.* FROM #expected_keys e JOIN #visible v ON v.tab = e.tab
+              EXCEPT SELECT * FROM #linked_keys)
+  THROW 51116, 'Linked key columns differ from the expected values', 1;
 
 IF 7 <> (SELECT COUNT(*) FROM #counts c JOIN (VALUES
-    (N'LS_FK_SELECT', 17, 12, 4), (N'LS_FK_DEFINER', 17, 12, 4), (N'LS_FK_CHILD', 3, 3, 0),
-    (N'LS_FK_PARENT', 1, 0, 0), (N'LS_FK_COLUMN', 3, 1, 2), (N'LS_FK_DENYDEF', 0, 0, 0),
-    (N'LS_FK_NONE', 0, 0, 0)) AS e(ls, tables, fks, uniques)
-    ON e.ls = c.ls AND e.tables = c.tables AND e.fks = c.fks AND e.uniques = c.uniques)
+    (N'LS_FK_SELECT', 17, 12, 4, 31), (N'LS_FK_DEFINER', 17, 12, 4, 31), (N'LS_FK_CHILD', 3, 3, 0, 5),
+    (N'LS_FK_PARENT', 1, 0, 0, 2), (N'LS_FK_COLUMN', 3, 1, 2, 9), (N'LS_FK_DENYDEF', 0, 0, 0, 0),
+    (N'LS_FK_NONE', 0, 0, 0, 0)) AS e(ls, tables, fks, uniques, key_columns)
+    ON e.ls = c.ls AND e.tables = c.tables AND e.fks = c.fks AND e.uniques = c.uniques
+      AND e.key_columns = c.key_columns)
   THROW 51111, 'Linked visibility differs from the recorded evidence', 1;
 
 -- An invisible referenced table leaves the foreign key visible with a NULL key name.
@@ -323,7 +455,7 @@ IF 3 <> (SELECT COUNT(*) FROM #refs WHERE ls = N'LS_FK_CHILD' AND ref_schema IS 
    OR EXISTS (SELECT 1 FROM #refs WHERE ls <> N'LS_FK_CHILD' AND ref_name IS NULL)
   THROW 51112, 'Unexpected NULL referenced keys', 1;
 
-IF EXISTS (SELECT 1 FROM #constraints WHERE name LIKE N'IX[_]%' OR name = N'UX_plain')
+IF EXISTS (SELECT 1 FROM #constraints WHERE con LIKE N'fk[_]a.IX[_]%' OR con = N'fk_a.UX_plain')
    OR EXISTS (SELECT 1 FROM #keys WHERE con LIKE N'fk[_]a.IX[_]%' OR con = N'fk_a.UX_plain')
    OR 2 <> (SELECT COUNT(*) FROM #constraints
             WHERE ls = N'LS_FK_SELECT' AND tab = N'fk_a.indexed' AND kind = 'UNIQUE')
