@@ -1,4 +1,4 @@
-# Initial issue briefs
+# Historical 0.3 issue briefs
 
 Track status and subsequent changes on GitHub. All tasks include the AGENTS.md checks.
 
