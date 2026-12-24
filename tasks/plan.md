@@ -13,40 +13,46 @@ and DDL, including checkfirst, must still use the host. The live fixture
 must distinguish host and remote markers and verify ordered composite keys.
 An unsupported lookup must never fall back to the host catalog.
 
-## Next release
+## The 0.4 programme
 
-1. **Bound full-schema costs** ([#27](https://github.com/tomanizer/linked-sqlserver-dialect/issues/27)).
-   The [benchmark](../docs/benchmarks.md) baseline was 101 host statements
-   per unfiltered column or primary key call for 100 tables. Target at most
-   two per call at 10 and 100 tables on both SQLAlchemy lines. Preserve
-   schema handling, collation, overrides and error behaviour. Track statement
-   counts separately from timings.
-2. **Exercise the installed package** ([#29](https://github.com/tomanizer/linked-sqlserver-dialect/issues/29)).
-   In CI load the dialect by its entry point from a built wheel outside the
-   checkout. Require the live suite to run without skips on both lines.
-   This work can proceed independently of the query changes.
-3. **Preserve explicit selections** ([#30](https://github.com/tomanizer/linked-sqlserver-dialect/issues/30)).
-   After #27, cover empty and large MetaData selections in the presence of
-   excluded duplicate names. Require an error for a selected ambiguous name.
-   Recheck private reflection hooks when upgrading SQLAlchemy.
-4. **Prepare a candidate** from the reviewed, green merged commit. Follow
-   [the release checks](kickoff.md#release-checks). Confirm the unpublished
-   version is still available. Keep previously reviewed artifacts separate.
-   Publication is a distinct maintainer decision.
+Version 0.3.0 was published on 2026-12-24. Its scope is recorded in the
+[changelog](../CHANGELOG.md) and in issues
+[#27](https://github.com/tomanizer/linked-sqlserver-dialect/issues/27),
+[#29](https://github.com/tomanizer/linked-sqlserver-dialect/issues/29) and
+[#30](https://github.com/tomanizer/linked-sqlserver-dialect/issues/30). The
+[pilot report](../docs/pilot.md) and an independent audit set the order below.
+Work is tracked in the
+[0.4.0 milestone](https://github.com/tomanizer/linked-sqlserver-dialect/milestone/1).
+Version 0.4 is not released.
 
-## After the pilot
+1. **Complete keys** ([#39](https://github.com/tomanizer/linked-sqlserver-dialect/issues/39)).
+   An override must never leave a partial key or change through a returned result.
+2. **Predictable configuration** ([#40](https://github.com/tomanizer/linked-sqlserver-dialect/issues/40)).
+   URL and `connect_args` settings must combine by a stated rule, once per engine.
+3. **Bounded filtered lookups** ([#35](https://github.com/tomanizer/linked-sqlserver-dialect/issues/35)).
+   Measure first. Implement in a separate issue only if collation, requested
+   spelling, ambiguity errors and parameter limits can be preserved.
+4. **Visible limits** ([#41](https://github.com/tomanizer/linked-sqlserver-dialect/issues/41)).
+   Warn about or document metadata that is hidden, cut off or not recognized.
+5. **Engineering controls** ([#42](https://github.com/tomanizer/linked-sqlserver-dialect/issues/42),
+   [#43](https://github.com/tomanizer/linked-sqlserver-dialect/issues/43)). Close
+   gaps in the review check and worktree tool. Test the oldest supported
+   SQLAlchemy and real permission denials.
+6. **Foreign keys and indexes** ([#36](https://github.com/tomanizer/linked-sqlserver-dialect/issues/36)).
+   Decide each separately from evidence. Neither is a condition for 0.4.
+   Keep the unsupported contract until the maintainer approves a change.
+7. **Prepare a candidate** from the reviewed, green merged commit. Follow
+   [the release checks](kickoff.md#release-checks). Publication is a distinct
+   maintainer decision.
 
-- Measure filtered lookups with large selections. Consider bounded batches
-  only if server-side collation, requested spelling, ordering and parameter
-  limits can be preserved. Compare metadata with single-object calls.
-- Before extending autoload, test whether four-part INFORMATION_SCHEMA can
-  describe foreign keys including composite order and referenced schemas
-  under limited permissions. Evaluate index coverage separately. Require
-  evidence for each feature before changing the unsupported contract. If a
-  different metadata source is necessary, bring that decision to the maintainer.
-- Review installation failures, unexpected warnings, host reads and query
-  counts with a consenting pilot user before broader adoption. Evaluate
-  Trusted Publishing separately with a maintainer-approved permissions plan.
+Changes to `linked_sqlserver_dialect/base.py` run one at a time.
+
+## Open maintainer decisions
+
+- Find a consenting pilot user. No real consumer has tested 0.3.0.
+- Decide whether to adopt Trusted Publishing with a protected environment,
+  building once and promoting those exact files.
+- Decide whether the review check should be required for merging.
 
 ## GitHub operating model
 
