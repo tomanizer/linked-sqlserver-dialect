@@ -163,7 +163,9 @@ so a key is never shortened without notice:
   override stops the whole `MetaData.reflect()` call before it adds any table.
   Overrides for tables that are not being loaded are not checked.
 - A linked catalog key that names a column you cannot see yields an empty key.
-- `include_columns` still removes omitted columns from the key, as in SQLAlchemy.
+- As in SQLAlchemy, columns that you leave out yourself are also left out of the
+  key. This applies to `include_columns`, `exclude_columns` and extending an
+  existing table with `autoload_replace=False`.
 
 Direct `get_pk_constraint()` and `get_multi_pk_constraint()` calls do **not**
 check override columns, because that would need another query. They return the
@@ -175,9 +177,10 @@ overrides at the same level (schema-qualified or table-only) match, the exact
 table spelling wins, then the exact schema spelling, then the entry added last.
 On a case-sensitive linked database, an override for `dbo.item` alone can also
 apply to `dbo.Item`. Unfiltered `get_multi_pk_constraint()` calls and
-`MetaData.reflect()` prevent this when they read both tables. `Table` autoload
-and other lookups cannot tell without another query. Give each such table its
-own schema-qualified override with the exact spelling.
+`MetaData.reflect()` prevent this when they read both tables. `Table` autoload,
+other lookups and a `MetaData.reflect()` call that selects only one of the
+tables do not. Give each such table its own schema-qualified override with the
+exact spelling.
 
 You can provide **primary key overrides** in a few ways:
 

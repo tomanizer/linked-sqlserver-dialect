@@ -38,12 +38,16 @@ hold both spellings, an override for one never applies to the other.
 ## Consequences
 
 Users with a wrong override column see an error in place of a wrong key.
-Statement counts do not change.
+Statement counts do not change, except that a table which no longer borrows
+another table's override needs a query for its own key.
 
 A lookup that reads only `dbo.Item` cannot know that `dbo.item` exists. It
 still applies an override meant for `dbo.item`, so `Table` autoload can differ
 from a full `MetaData.reflect()`. Exact overrides for both tables avoid this.
-Detecting it would need another query for each lookup.
+Detecting it for a single table would need another query for each lookup. A
+`MetaData.reflect()` call that selects only one of the two tables has the same
+limit. There SQLAlchemy has already listed both, but the dialect compares only
+the selected names.
 
 A runtime entry whose spelling differs from a configured one is now a second
 entry rather than a replacement. The same holds for URL and `connect_args`
