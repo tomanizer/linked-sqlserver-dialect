@@ -69,7 +69,12 @@ jobs:
           sudo dpkg -i "$RUNNER_TEMP/microsoft.deb"
           sudo apt-get update
           sudo ACCEPT_EULA=Y apt-get install -y msodbcsql18 unixodbc
-          python -m pip install -e ".[dev]" "SQLAlchemy==${{ matrix.sqlalchemy-version }}.*"
+          python -m pip install build
+          python -m build --outdir "$RUNNER_TEMP/packages"
+          python -m pip install "$RUNNER_TEMP"/packages/*.whl "SQLAlchemy==${{ matrix.sqlalchemy-version }}.*" "pytest>=8"
+          python -m pip check
+      - name: Verify installed dialect
+        run: python -I .github/scripts/check_installed.py
       - name: Start SQL Server pair and seed twice
         timeout-minutes: 9
         run: |
@@ -84,9 +89,10 @@ jobs:
             < scripts/check_fixture.sql
       - name: Require live integration tests with no skips
         timeout-minutes: 4
-        shell: python
+        shell: python -I {0}
         run: |
           import os
+          import shutil
           import subprocess
           import xml.etree.ElementTree as ET
           from urllib.parse import quote
@@ -107,10 +113,13 @@ jobs:
           print(f"::add-mask::{password}", flush=True)
           print(f"::add-mask::{url}", flush=True)
           os.environ["LINKED_MSSQL_URL"] = url
-          report = os.path.join(os.environ["RUNNER_TEMP"], "integration.xml")
+          temp = os.environ["RUNNER_TEMP"]
+          tests = shutil.copytree("tests/integration", os.path.join(temp, "integration"))
+          os.chdir(temp)
+          report = os.path.join(temp, "integration.xml")
           result = pytest.main([
               "-q", "--tb=no", "--show-capture=no", "--disable-warnings",
-              f"--junitxml={report}", "tests/integration",
+              f"--junitxml={report}", str(tests),
           ])
           if result:
               raise SystemExit(result)
