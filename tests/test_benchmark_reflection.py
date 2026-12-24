@@ -7,6 +7,7 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.pool import StaticPool
 
 from linked_sqlserver_dialect import LinkedMSDialect_pyodbc
+from linked_sqlserver_dialect.base import LinkedServerConfig
 from scripts import benchmark_reflection as bench
 
 
@@ -27,7 +28,11 @@ def connection():
         ("dbo", "reflection_probe"): ["tenant_id", "id"],
         ("archive", "reflection_probe"): ["id"],
         ("dbo", "example_table"): [],
+        ("dbo", "Twin"): ["id"],
+        ("dbo", "twin"): ["tenant_id"],
     }
+    # A view can share a table's name in another schema.
+    views = {("archive", "item_001"), ("archive", "example_table")}
 
     def execute(sql, params):
         def bound(field):
@@ -37,25 +42,31 @@ def connection():
             keys = [match[1]] if match[1] else re.findall(r":(\w+)", match[2])
             return {params[key].lower() for key in keys}
 
-        schemas, names = bound("TABLE_SCHEMA"), bound("TABLE_NAME")
+        schemas, names, kinds = bound("TABLE_SCHEMA"), bound("TABLE_NAME"), bound("TABLE_TYPE")
         matches = [
-            (owner, name, keys) for (owner, name), keys in tables.items()
-            if (schemas is None or owner in schemas) and (names is None or name in names)
+            (owner, name, keys)
+            for (owner, name), keys in [*tables.items(), *((view, []) for view in views)]
+            if (schemas is None or owner in schemas) and (names is None or name.lower() in names)
+            and (kinds is None or ("view" if (owner, name) in views else "base table") in kinds)
         ]
         fields = re.findall(r"(?:\w+\.)?(\w+)(?:,|$)", sql.split(" FROM ")[0].removeprefix("SELECT "))
         if ".[TABLES]" in sql:
             rows = [dict(TABLE_SCHEMA=owner, TABLE_NAME=name) for owner, name, _ in matches]
         elif ".[COLUMNS]" in sql:
             rows = [dict.fromkeys(fields) | dict(
-                TABLE_SCHEMA=owner, TABLE_NAME=name, COLUMN_NAME=column, DATA_TYPE="int",
+                TABLE_SCHEMA=owner, TABLE_NAME=name, DATA_TYPE="int",
+                COLUMN_NAME="view_" + column if (owner, name) in views else column,
                 IS_NULLABLE="YES" if column == "remote_marker" else "NO",
             ) for column in ("id", "tenant_id", "remote_marker") for owner, name, _ in matches]
         else:
             assert ".[TABLE_CONSTRAINTS]" in sql and ".[KEY_COLUMN_USAGE]" in sql
+            assert "'PRIMARY KEY'" in sql or bound("CONSTRAINT_TYPE") == {"primary key"}
             rows = [dict(
                 TABLE_SCHEMA=owner, TABLE_NAME=name, COLUMN_NAME=keys[i],
                 CONSTRAINT_NAME=f"PK_{name}",
             ) for i in range(2) for owner, name, keys in matches if i < len(keys)]
+        if ".[TABLES]" not in sql and "ORDER BY" not in sql:
+            rows.reverse()  # The server promises no order.
         cursor.description = [(field, None, None, None, None, None, None) for field in fields]
         cursor.fetchall.return_value = [tuple(row[field] for field in fields) for row in rows]
 
@@ -87,7 +98,10 @@ def test_candidate_matching(connection):
 @pytest.mark.parametrize("names,statements", [
     (["item_001", "item_002"], 2),
     (["item_001", "missing"], 3),  # One targeted lookup confirms the missing name.
-    (["ITEM_001"], 3),  # No exact match, so discovery, then the targeted pair.
+    (["item_001"], 2),  # One name keeps the targeted pair.
+    (["ITEM_001"], 2),
+    (["missing"], 1),
+    (["ITEM_001", "ITEM_002"], 5),  # Discovery finds no exact match, then two pairs.
 ])
 def test_candidate_fallback_cost(connection, names, statements):
     seen = []
@@ -95,6 +109,32 @@ def test_candidate_fallback_cost(connection, names, statements):
     result = bench.batched(connection, "get_multi_columns", "bench_4", names)
     assert set(result) == {("bench_4", name) for name in names if name != "missing"}
     assert len(seen) == statements
+
+
+@pytest.mark.parametrize("method", ["get_multi_columns", "get_multi_pk_constraint"])
+@pytest.mark.parametrize("schema,names", [
+    (None, ["item_001", "item_002"]),  # A view in another schema shares a name.
+    (None, ["example_table", "item_002"]),  # The matches span schemas.
+    ("dbo", ["twin", "example_table"]),  # The catalog holds two spellings.
+    ("dbo", ["twin", "Twin", "example_table"]),
+])
+def test_candidate_equals_inspector(connection, method, schema, names):
+    def outcome(mode):
+        try:
+            return bench.call(connection, schema, method, mode, names)
+        except sa.exc.InvalidRequestError as error:
+            return str(error)
+
+    assert repr(outcome("batched")) == repr(outcome("filter"))
+
+
+def test_candidate_uses_the_default_schema(connection):
+    connection.dialect._linked_cfg = LinkedServerConfig("LS_REMOTE", "RemoteDb", "dbo")
+    names = ["item_001", "item_002"]  # Only in another schema.
+    for method in ("get_multi_columns", "get_multi_pk_constraint"):
+        result = bench.batched(connection, method, None, names)
+        assert repr(result) == repr(bench.call(connection, None, method, "filter", names))
+        assert result == {}
 
 
 def test_candidate_chunks(monkeypatch, connection):

@@ -6,6 +6,7 @@ import re
 import statistics
 import sys
 import warnings
+from collections import Counter
 from time import perf_counter
 
 import sqlalchemy as sa
@@ -63,38 +64,44 @@ def check_statement(sql):
 def batched(connection, method, schema, names):
     """Prototype for #35. Read exact name matches in chunks of bound names.
 
-    Only the server knows its collation, so a name without an exact match goes
-    back to the targeted lookup. So does everything when the matches span
-    schemas, because names that collide there must raise an ambiguity error.
+    Only the server knows its collation. A name keeps today's targeted lookup
+    unless discovery finds that spelling and no other spelling of it. When the
+    matches span schemas, every name does, because collisions must raise.
     """
     dialect = connection.dialect
     lookup = getattr(sa.inspect(connection), method)
     names = list(dict.fromkeys(names))
-    chunks = [names[i:i + CHUNK] for i in range(0, len(names), CHUNK)]
+    if len(names) < 2:
+        return lookup(schema=schema, filter_names=names)
 
-    def read(sql, order="", **params):
-        if schema is not None:
+    def read(sql, names, owner, order="", **params):
+        if owner is not None:
             sql += " AND t.TABLE_SCHEMA = :schema"
-            params["schema"] = schema
+            params["schema"] = owner
         stmt = sa.text(sql + order).bindparams(sa.bindparam("names", expanding=True))
-        for chunk in chunks:
+        for i in range(0, len(names), CHUNK):
+            chunk = names[i:i + CHUNK]
             yield from connection.execute(stmt, {"names": chunk, **params}).mappings().all()
 
-    found = [(row["TABLE_SCHEMA"], row["TABLE_NAME"]) for row in read(
+    found = {(row["TABLE_SCHEMA"], row["TABLE_NAME"]) for row in read(
         f"SELECT t.TABLE_SCHEMA, t.TABLE_NAME FROM {REMOTE}[TABLES] t "
-        "WHERE t.TABLE_NAME IN :names AND t.TABLE_TYPE = :kind", kind="BASE TABLE")]
-    if len({owner for owner, _ in found}) > 1:
+        "WHERE t.TABLE_NAME IN :names AND t.TABLE_TYPE = :kind",
+        names, dialect._effective_schema(schema), kind="BASE TABLE")}
+    owners = {owner for owner, _ in found}
+    if len(owners) > 1:
         return lookup(schema=schema, filter_names=names)
-    exact = {name for _, name in found} & set(names)
+    spellings = Counter(name.lower() for _, name in found)
+    exact = {name for _, name in found if spellings[name.lower()] == 1} & set(names)
     grouped = {name: [] for name in names if name in exact}
     if exact:
-        chunks = [list(grouped)[i:i + CHUNK] for i in range(0, len(grouped), CHUNK)]
+        # Read one owner only. A view elsewhere can share a table's name.
+        [owner] = owners
         if method == "get_multi_columns":
             rows = read(
                 "SELECT t.TABLE_NAME, t.COLUMN_NAME, t.DATA_TYPE, t.CHARACTER_MAXIMUM_LENGTH, "
                 "t.NUMERIC_PRECISION, t.NUMERIC_SCALE, t.DATETIME_PRECISION, t.IS_NULLABLE, "
-                f"t.COLUMN_DEFAULT FROM {REMOTE}[COLUMNS] t "
-                "WHERE t.TABLE_NAME IN :names", " ORDER BY t.ORDINAL_POSITION")
+                f"t.COLUMN_DEFAULT FROM {REMOTE}[COLUMNS] t WHERE t.TABLE_NAME IN :names",
+                list(grouped), owner, " ORDER BY t.ORDINAL_POSITION")
         else:
             rows = read(
                 "SELECT t.TABLE_NAME, k.COLUMN_NAME, t.CONSTRAINT_NAME "
@@ -102,20 +109,19 @@ def batched(connection, method, schema, names):
                 "ON t.CONSTRAINT_NAME = k.CONSTRAINT_NAME AND t.TABLE_SCHEMA = k.TABLE_SCHEMA "
                 "AND t.TABLE_NAME = k.TABLE_NAME "
                 "WHERE t.CONSTRAINT_TYPE = :kind AND t.TABLE_NAME IN :names",
-                " ORDER BY k.ORDINAL_POSITION", kind="PRIMARY KEY")
+                list(grouped), owner, " ORDER BY k.ORDINAL_POSITION", kind="PRIMARY KEY")
         for row in rows:
             if row["TABLE_NAME"] in grouped:
                 grouped[row["TABLE_NAME"]].append(row)
-    if method == "get_multi_columns":
-        result = {(schema, name): dialect._columns_from_rows(rows)
-                  for name, rows in grouped.items() if rows}
-    else:
-        result = {(schema, name): dialect._pk_from_rows(
-            [(row["COLUMN_NAME"], row["CONSTRAINT_NAME"]) for row in rows])
-            for name, rows in grouped.items()}
-    others = [name for name in names if name not in exact]
-    if others:
-        result.update(lookup(schema=schema, filter_names=others))
+    result = {}
+    for name in names:
+        if name not in grouped:
+            result.update(lookup(schema=schema, filter_names=[name]))
+        elif method == "get_multi_pk_constraint":
+            result[schema, name] = dialect._pk_from_rows(
+                [(row["COLUMN_NAME"], row["CONSTRAINT_NAME"]) for row in grouped[name]])
+        elif grouped[name]:
+            result[schema, name] = dialect._columns_from_rows(grouped[name])
     return result
 
 
