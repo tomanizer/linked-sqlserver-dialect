@@ -36,6 +36,11 @@ dbo or archive to select the corresponding marker. Omit it to exercise
 ambiguous table names. The original example_table and example_view remain
 available in RemoteDb.dbo.
 
+The live tests also use LS_DENIED, a second linked server whose remote login is
+denied key and view metadata. A pair initialized before it was added needs
+another `init` run. Do not change the fixture while the tests run: SQL Server can
+end a metadata query as a deadlock victim (error 1205).
+
 After recording results, remove only this disposable project in the same shell.
 
 ```sh

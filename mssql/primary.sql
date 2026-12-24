@@ -21,6 +21,25 @@ EXEC master.dbo.sp_addlinkedsrvlogin
   @rmtpassword = N'ReadOnly(!)Pass123';
 GO
 
+-- The same remote server through a login that is denied key and view metadata.
+IF NOT EXISTS (SELECT 1 FROM sys.servers WHERE name = N'LS_DENIED')
+BEGIN
+  EXEC master.dbo.sp_addlinkedserver
+    @server     = N'LS_DENIED',
+    @srvproduct = N'',
+    @provider   = N'MSOLEDBSQL',
+    @datasrc    = N'sql2';
+END
+GO
+
+EXEC master.dbo.sp_addlinkedsrvlogin
+  @rmtsrvname = N'LS_DENIED',
+  @useself = N'False',
+  @locallogin = NULL,
+  @rmtuser = N'denied_user',
+  @rmtpassword = N'Denied(!)Pass123';
+GO
+
 IF DB_ID(N'HostDb') IS NULL
 BEGIN
   CREATE DATABASE [HostDb];
