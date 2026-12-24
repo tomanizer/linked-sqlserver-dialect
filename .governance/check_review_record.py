@@ -55,7 +55,7 @@ ADR_FILE = re.compile(r"\.governance/decisions/([\w.-]+\.md)\b")
 DECISIONS = Path(__file__).resolve().parent / "decisions"
 # A comment starts its own line. A marker elsewhere may be quoted text.
 COMMENT = re.compile(r"^[^\S\n]*<!--(?:-?>|.*?-->)", re.DOTALL | re.MULTILINE)
-DECIDES = re.compile(r"REVIEWED_SHA|VERDICT|\[x\]", re.IGNORECASE)
+DECIDES = re.compile(r"REVIEWED_SHA|VERDICT:|\[x\]", re.IGNORECASE)
 # The whole value must be PASS. Only Markdown emphasis may surround it.
 PASS = re.compile(r"[\s*_`]*(?:VERDICT:[\s*_`]*)?PASS[\s*_`]*")
 NOT_PASS = re.compile(r"\bFINDINGS\b|changes required|\bFAIL", re.IGNORECASE)

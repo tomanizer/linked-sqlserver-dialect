@@ -97,6 +97,22 @@ def test_record_between_quoted_markers_is_refused(closer):
     assert "comment" in problem
 
 
+@pytest.mark.parametrize("material", [False, True])
+def test_completed_template_passes(material):
+    text = (ROOT / ".github/pull_request_template.md").read_text()
+    changes = [("- [ ] Non-material", "- [x] Non-material")]
+    if material:
+        changes = [
+            ("- [ ] Material change", "- [x] Material change"),
+            ("\nADR: \n", "\nADR: .governance/decisions/0001-material-change-policy.md\n"),
+            ("\nREVIEWED_SHA: \nVERDICT:", f"\nREVIEWED_SHA: {HEAD}\nVERDICT: PASS"),
+        ]
+    for old, new in changes:
+        assert text.count(old) == 1
+        text = text.replace(old, new)
+    assert record.problems(text, HEAD) == []
+
+
 @pytest.mark.parametrize("records", [
     f"REVIEWED_SHA: {HEAD}\n`<!--`\nVERDICT: FINDINGS\n`-->`\nVERDICT: PASS",
     f"REVIEWED_SHA: {HEAD} VERDICT: `<!--` FINDINGS `-->` PASS",
