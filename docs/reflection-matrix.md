@@ -44,6 +44,22 @@ follow the same linked paths for the supported calls.
   include views. Temporary objects and materialized views are unsupported.
   Requesting only those objects returns an empty mapping.
 
+## MetaData selections
+
+`MetaData.reflect(only=...)` first lists available names. When the result of
+that selection is empty, reflection stops after the inventory. A direct
+Inspector bulk call with an empty filter continues to request all matching
+objects.
+
+SQLAlchemy 2.0 and 2.1 can discard a filter for more than 100 selected names
+covering over half the inventory. The linked Inspector retains the selected
+names from the private `_get_reflection_info` hook. In a batched lookup the
+dialect excludes unselected names before checking for ambiguity. A duplicate
+selected name across schemas still requires an explicit schema. The recording
+fixture loads 101 selected tables in five statements, including inventory,
+column and primary key discovery and both metadata reads. Recheck filter
+forwarding and statement counts when upgrading SQLAlchemy.
+
 ## Existence and DDL after [#15](https://github.com/tomanizer/linked-sqlserver-dialect/issues/15)
 
 Use `Inspector.has_table` or, on 2.1, `Inspector.has_multi_table` to check

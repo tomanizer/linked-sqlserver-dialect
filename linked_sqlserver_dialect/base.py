@@ -127,6 +127,10 @@ class _LinkedInspector(Inspector):
     # Mark only this batch. Direct calls must never imply that unsupported
     # metadata was checked and found empty.
     def _get_reflection_info(self, *args: Any, **kw: Any):
+        # MetaData has already matched these names to its inventory. SQLAlchemy
+        # can drop a large filter before calling the bulk methods.
+        if kw.get("available") is not None and kw.get("filter_names") is not None:
+            kw["_linked_selection"] = frozenset(kw["filter_names"])
         info = super()._get_reflection_info(*args, _linked_autoload=_AUTOLOAD, **kw)
         if info.columns:
             warnings.warn(
@@ -284,6 +288,11 @@ class LinkedMSDialect(MSDialect_pyodbc):
         **kw: Any,
     ) -> dict[str, str]:
         """Map visible linked object names to their resolved schema."""
+        selection = kw.get("_linked_selection") if kw.get("_linked_autoload") is _AUTOLOAD else None
+        # An empty MetaData selection means nothing to load. A direct Inspector
+        # call with an empty filter retains its unfiltered semantics.
+        if selection is not None and not selection:
+            return {}
         if ObjectScope.DEFAULT not in scope:
             return {}
         tables = ObjectKind.TABLE in kind
@@ -314,6 +323,8 @@ class LinkedMSDialect(MSDialect_pyodbc):
                 params["object_name"] = requested
             for owner, name in connection.execute(stmt, params).all():
                 key = requested if requested is not None else name
+                if selection is not None and key not in selection:
+                    continue
                 if key in objects:
                     raise InvalidRequestError(
                         f"Ambiguous linked object {key!r}. Specify a schema to select one match."

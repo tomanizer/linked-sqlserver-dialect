@@ -10,6 +10,8 @@
   existence checks use the host.
 - Pass an explicit or default schema if names overlap. Ambiguous lookups
   raise `InvalidRequestError` even when a table-only key override exists.
+  `MetaData.reflect(only=...)` ignores ambiguous names outside the selection,
+  including when no objects are selected.
 - Handle `NotImplementedError` on direct requests for unsupported metadata.
   Autoload emits `SAWarning` and returns only columns and best-effort primary
   keys. Omitted constraints and indexes may exist on the linked server.
