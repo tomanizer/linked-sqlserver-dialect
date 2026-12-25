@@ -4,10 +4,8 @@
 
 ### Migration from 0.3.0
 
-An engine needs no change if its URL sets both `linked_server` and `database`, repeats
-no linked setting, and it has no `pk_overrides` and no linked setting in `connect_args`,
-unless you turn warnings into errors. Otherwise check these. **The first two can
-change results without an error.**
+Check each point below that applies to you. **The first three can change results
+without an error from this package.**
 
 - **Settings in `connect_args`:** if the URL names a linked server and database,
   0.3.0 ignored `linked_server`, `database` and `schema` in `connect_args`. They now
@@ -17,8 +15,12 @@ change results without an error.**
 - **Which key override applies:** 0.3.0 stored table names in lowercase. 0.4.0 keeps
   your spelling, and an exact match wins. If code changes or deletes a configured entry
   through `engine.dialect._pk_overrides`, it must now use the configured spelling.
-  With another spelling the old key can stay in force. If the URL and `connect_args`
+  With another spelling the old key can stay in force. Entries added at runtime in
+  mixed case, which 0.3.0 ignored, now apply. If the URL and `connect_args`
   both override a table, spell its name the same in both.
+- **Hidden key columns:** if the linked login cannot see every column of a key,
+  autoload now returns an empty key, where 0.3.0 returned a partial one. ORM mapping
+  then fails until you add an override that identifies rows by visible columns.
 - **Override columns:** spell every `pk_overrides` column as the linked catalog does.
   Case may differ. Autoload now raises `InvalidRequestError` for an unknown column,
   where 0.3.0 silently shortened the key. An entry without a table or columns raises
@@ -39,10 +41,17 @@ no data needs converting. **Some settings that work in 0.4.0 fail or are ignored
   ignores others.
 - Put `linked_server`, `database` and `schema` all in the URL or all in
   `connect_args`.
+- Do not rely on separate overrides for tables whose names differ only in case. 0.3.0
+  applies the last one to both.
+- Put the final key in `connect_args` if you override that table there. 0.3.0 restores
+  it on every new connection, which undoes changes made at runtime.
+- Add an override for any table with a key column that the login cannot see. 0.3.0
+  returns a partial key for it.
+- Linked server or database names that contain a colon can raise an error.
 
 Still unsupported: foreign keys, indexes, unique and check constraints, identity and
-computed column markers, and collation. No external user had tested this version when it was prepared. See
-[the pilot report](docs/pilot.md).
+computed column markers, and collation. No external user had tested this version when
+it was prepared. See [the pilot report](docs/pilot.md).
 
 ### Added
 
@@ -70,9 +79,8 @@ computed column markers, and collation. No external user had tested this version
   case-sensitive linked databases.
 - `linked_server`, `database` and `schema` in `connect_args` are no longer
   ignored when the URL sets a target. `connect_args` wins for each setting, and
-  a target can be split between the two. **Before upgrading, check any engine
-  that sets different values in both places, because it will read from the
-  `connect_args` target.** Look for wrappers that always pass every setting: an
+  a target can be split between the two. **Read the migration notes above before
+  upgrading.** Look for wrappers that always pass every setting: an
   explicit `None` or empty value now counts too. It clears a `schema` from the
   URL, so reflection covers every visible schema. For the other two it makes the
   target incomplete, which raises. See
