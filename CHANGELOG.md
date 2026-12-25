@@ -4,27 +4,44 @@
 
 ### Migration from 0.3.0
 
-Most engines need no change. Before upgrading, check these:
+An engine needs no change if its URL sets both `linked_server` and `database`, repeats
+no linked setting, and it has no `pk_overrides` and no linked setting in `connect_args`,
+unless you turn warnings into errors. Otherwise check these. **The first two can
+change results without an error.**
 
-- **Key overrides:** spell every `pk_overrides` column as the linked catalog does.
+- **Settings in `connect_args`:** if the URL names a linked server and database,
+  0.3.0 ignored `linked_server`, `database` and `schema` in `connect_args`. They now
+  win, even if the URL does not set the same one. The engine can then read another
+  linked database or schema. An empty or `None` schema now clears the URL's schema,
+  so listings cover every visible schema.
+- **Which key override applies:** 0.3.0 stored table names in lowercase. 0.4.0 keeps
+  your spelling, and an exact match wins. If code changes or deletes a configured entry
+  through `engine.dialect._pk_overrides`, it must now use the configured spelling.
+  With another spelling the old key can stay in force. If the URL and `connect_args`
+  both override a table, spell its name the same in both.
+- **Override columns:** spell every `pk_overrides` column as the linked catalog does.
   Case may differ. Autoload now raises `InvalidRequestError` for an unknown column,
-  where 0.3.0 silently shortened the key.
-- **Settings in two places:** if an engine sets `linked_server`, `database` or
-  `schema` in both the URL and `connect_args`, `connect_args` now wins. 0.3.0 used
-  the URL. The engine could therefore read from a different linked database.
+  where 0.3.0 silently shortened the key. An entry without a table or columns raises
+  `ValueError`.
 - **Incomplete settings:** a linked setting without both `linked_server` and
-  `database` now raises `ValueError` at the first connection.
+  `database` now raises `ValueError` at the first connection, even if you only run
+  ordinary SQL. `pk_overrides` alone counts as a linked setting.
 - **Warnings as errors:** unknown column types and view text of 4,000 characters now
   emit `SAWarning`. Ignore those two if your tests or jobs turn warnings into errors.
-- **Private names:** `engine.dialect._pk_overrides` keeps the configured spelling
-  of its keys. Code that looks up lowercase keys may miss them.
 
 To roll back, pin `linked-sqlserver-dialect==0.3.0`. The package stores nothing, so
-no data needs converting. Check the settings above again, because 0.3.0 ignores
-`connect_args` if the URL sets a target.
+no data needs converting. **Some settings that work in 0.4.0 fail or are ignored in
+0.3.0**, so before rolling back:
+
+- Spell override columns exactly as in the catalog, including case. Otherwise 0.3.0
+  silently shortens the key.
+- Use lowercase table and schema names in `engine.dialect._pk_overrides`. 0.3.0
+  ignores others.
+- Put `linked_server`, `database` and `schema` all in the URL or all in
+  `connect_args`.
 
 Still unsupported: foreign keys, indexes, unique and check constraints, identity and
-computed column markers, and collation. No external user has tested this version. See
+computed column markers, and collation. No external user had tested this version when it was prepared. See
 [the pilot report](docs/pilot.md).
 
 ### Added

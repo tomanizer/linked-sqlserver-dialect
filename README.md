@@ -3,10 +3,10 @@
 SQLAlchemy dialect for **SQL Server linked servers** where reflection must use
 `INFORMATION_SCHEMA` (no `sp_tables` / `sp_columns` access).
 
-**Upgrading from 0.3.0?** Check the spelling of `pk_overrides` columns, and any
-engine that sets linked settings in both the URL and `connect_args`. Mistakes
-that were ignored before can now raise or select a different linked database.
-See the [migration notes](https://github.com/tomanizer/linked-sqlserver-dialect/blob/main/CHANGELOG.md).
+**Upgrading from 0.3.0?** Check any engine that uses `pk_overrides`, or that names
+the linked server in the URL and has linked settings in `connect_args`. 0.3.0 ignored
+some of these. They can now raise, or change the key, schema or linked database in
+use. See the [migration notes](https://github.com/tomanizer/linked-sqlserver-dialect/blob/main/CHANGELOG.md).
 
 ## Requirements
 

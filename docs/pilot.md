@@ -58,7 +58,8 @@ time and date types, which the direct dialect drops.
 
 ## Findings in 0.3.0
 
-Version 0.4.0 fixes these or, for metadata it cannot read, warns or documents the limit.
+Version 0.4.0 fixes most of these. For metadata it cannot read, it warns or documents the
+limit. The case-sensitive override fault is only partly fixed, as described above.
 
 | Finding | Tracked in |
 | --- | --- |
