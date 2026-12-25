@@ -114,7 +114,7 @@ view once per batch.
 | --- | --- | --- | --- |
 | `Table` with one reference | 4 | 14 | Referenced table, including one in another schema |
 | `Table` with `resolve_fks=False` | 4 | 7 | None |
-| `MetaData.reflect` of 15 tables | 61 | 85 | One from another schema |
+| `MetaData.reflect` of 15 tables, before #51 batched columns and keys | 61 | 85 | One from another schema |
 | `MetaData.reflect(only=[...])`, one table | 5 | 15 | Referenced table, although not selected |
 
 - `referred_table` is a required string. There is no way to return a key whose

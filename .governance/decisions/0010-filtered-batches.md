@@ -35,8 +35,9 @@ finds together.
 
 The count is reliable because `PARTITION BY` and `=` use the same collation, that of
 the column. On SQL Server 2022 they agreed for 38 difficult names in 159 collations,
-including final spaces, width, kana, `ß` and emoji. If the comparison runs on the
-linked server with its catalog collation, two names in one schema cannot be equal.
+including final spaces, width, kana, `ß` and emoji. SQL Server normally
+filters names on the linked server and counts them on the host. If the filter uses the
+catalog's own collation, two names in one schema cannot be equal.
 
 Alternatives:
 

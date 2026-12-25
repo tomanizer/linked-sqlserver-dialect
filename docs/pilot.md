@@ -1,12 +1,30 @@
-# Pilot of the published 0.3.0 package
+# Pilot of 0.3.0 and the 0.4.0 candidate
 
 **No real consumer has taken part yet.** These results come from an isolated
-simulation run on 2026-12-24 against two disposable SQL Server containers
-with synthetic data. They support continued use with the limits below. Wider
-adoption should wait for the fixes in the 0.4 milestone and for feedback from
-at least one consenting user.
+simulation against two disposable SQL Server containers with synthetic data. Wider
+adoption should wait for feedback from at least one consenting user.
 
-## What was tested
+## Results for 0.4.0
+
+The same 47 cases were repeated on 2026-12-25 with a wheel built from the 0.4.0
+source, on SQLAlchemy 2.0.0, 2.0.59 and 2.1.10. **All 47 passed on each version.**
+Compared with 0.3.0:
+
+- The linked server name with a colon now works. It was the only failure.
+- Reading all nine tables and views of a schema with `MetaData.reflect` takes 6
+  statements instead of 38. Selecting seven tables takes 5 instead of 29.
+- Unknown types now produce an `SAWarning`.
+- An override set at runtime survives a reconnect, and editing a returned key no
+  longer changes the configuration.
+- Outside `MetaData.reflect`, every working case took the same number of statements.
+
+One limit remains. In a case-sensitive database, a single-table lookup still applies
+an override for `item` to `Item`, unless `Item` has its own. See
+[the README](../README.md#primary-keys-missing-pks).
+
+## What was tested with 0.3.0
+
+This part ran on 2026-12-24.
 
 The package was installed from PyPI without a cache into clean environments
 outside the checkout. Both files matched the hashes recorded in
@@ -27,7 +45,7 @@ Tracing after connection setup found no host catalog reads during reflection.
 | Missing, ambiguous, hidden and permission-denied objects | Pass, as documented |
 | Unsupported Inspector calls | `NotImplementedError`, no SQL sent |
 | Names with spaces, brackets, percent signs, colons and non-ASCII letters | Pass for tables and columns |
-| Case-sensitive linked database | Pass for columns. Overrides fail, see below |
+| Case-sensitive linked database | Pass for columns. Overrides failed in 0.3.0, see below |
 | Linked server name containing a colon after a space | **Fail** |
 | Ordinary SQL, pool reuse and disposal | Pass, on the host |
 | Upgrade from 0.2.1 and rollback on SQLAlchemy 2.0.59 | Pass. Direct foreign key calls now raise `NotImplementedError`. In 0.2.1 they looked for the table on the host and raised `NoSuchTableError` when it was absent |
@@ -38,7 +56,10 @@ loses character collation and does not mark identity or computed columns. It
 reports `FLOAT(53)` as `FLOAT`, which is the same type. It keeps the precision of
 time and date types, which the direct dialect drops.
 
-## Findings
+## Findings in 0.3.0
+
+Version 0.4.0 fixes most of these. For metadata it cannot read, it warns or documents the
+limit. The case-sensitive override fault is only partly fixed, as described above.
 
 | Finding | Tracked in |
 | --- | --- |
@@ -48,7 +69,7 @@ time and date types, which the direct dialect drops.
 | Column defaults are always `None` unless the linked login has VIEW DEFINITION. Long view definitions stop at 4,000 characters. Unknown types become `NullType` without a warning. Missing identity information makes an insert with an explicit id fail on a host table that has no identity column | [#41](https://github.com/tomanizer/linked-sqlserver-dialect/issues/41) |
 | `MetaData.reflect` on 10 tables sends 41 statements, about four per table, because SQLAlchemy passes every name as a filter | [#35](https://github.com/tomanizer/linked-sqlserver-dialect/issues/35) |
 
-Until these are fixed, spell override columns exactly as `get_columns()`
+If you stay on 0.3.0, spell override columns exactly as `get_columns()`
 returns them, and put all linked settings either in the URL or in
 `connect_args`, not both. Check that each reflected key is complete before
 mapping an ORM class.
@@ -79,7 +100,7 @@ This check only reads metadata, for one schema that you choose. Large schemas
 can take a while. Use a login you would normally use, on a non-production
 server if you can. Set `LINKED_MSSQL_URL` privately, including `linked_server`
 and `database`, and URL-encode any special characters in the password. Use a
-fresh environment with `pip install linked-sqlserver-dialect==0.3.0`.
+fresh environment with `pip install linked-sqlserver-dialect`.
 
 ```python
 import collections
@@ -121,7 +142,7 @@ except Exception as error:
 The script prints counts, type names and the class of any error. It does not
 print credentials or object names. Review the output, then open an issue with:
 
-- the output, plus your Python, ODBC driver and SQL Server versions
+- the output, plus your package, Python, ODBC driver and SQL Server versions
 - whether the linked login has VIEW DEFINITION, if you know
 - anything missing or wrong compared with the real tables
 - which missing metadata matters most to you: foreign keys, indexes, unique
