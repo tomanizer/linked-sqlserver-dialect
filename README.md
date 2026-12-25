@@ -3,10 +3,10 @@
 SQLAlchemy dialect for **SQL Server linked servers** where reflection must use
 `INFORMATION_SCHEMA` (no `sp_tables` / `sp_columns` access).
 
-**Upgrading from 0.2.1?** Specify a schema for duplicate object names, and
-use `inspect(engine)` to check linked tables. Autoload now warns about
-omitted metadata. SQL statements against a reflected table still target the
-host. See the [migration notes](https://github.com/tomanizer/linked-sqlserver-dialect/blob/main/CHANGELOG.md).
+**Upgrading from 0.3.0?** Check the spelling of `pk_overrides` columns, and any
+engine that sets linked settings in both the URL and `connect_args`. Mistakes
+that were ignored before can now raise or select a different linked database.
+See the [migration notes](https://github.com/tomanizer/linked-sqlserver-dialect/blob/main/CHANGELOG.md).
 
 ## Requirements
 

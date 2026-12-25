@@ -23,7 +23,12 @@ Version 0.3.0 was published on 2026-12-24. Its scope is recorded in the
 [pilot report](../docs/pilot.md) and an independent audit set the order below.
 Work is tracked in the
 [0.4.0 milestone](https://github.com/tomanizer/linked-sqlserver-dialect/milestone/1).
-Version 0.4 is not released.
+Items 1 to 5 are merged, and filtered lookups are batched
+([#51](https://github.com/tomanizer/linked-sqlserver-dialect/issues/51)). Item 6 has a
+[feasibility report](../docs/constraint-feasibility.md) and no implementation. The
+0.4.0 candidate is tracked in
+[#57](https://github.com/tomanizer/linked-sqlserver-dialect/issues/57). Check PyPI and
+GitHub releases to see whether it has been published.
 
 1. **Complete keys** ([#39](https://github.com/tomanizer/linked-sqlserver-dialect/issues/39)).
    An override must never leave a partial key or change through a returned result.
@@ -49,10 +54,12 @@ Changes to `linked_sqlserver_dialect/base.py` run one at a time.
 
 ## Open maintainer decisions
 
-- Find a consenting pilot user. No real consumer has tested 0.3.0.
-- Decide whether to adopt Trusted Publishing with a protected environment,
-  building once and promoting those exact files.
-- Decide whether the review check should be required for merging.
+- Approve or reject the exact 0.4.0 commit and files.
+- Find a consenting pilot user. No real consumer has tested 0.3.0 or 0.4.0.
+- Accept or change the proposal on foreign keys and indexes in
+  [ADR 0005](../.governance/decisions/0005-linked-constraints.md).
+- Decide on Trusted Publishing, a protected environment and required checks
+  ([#56](https://github.com/tomanizer/linked-sqlserver-dialect/issues/56)).
 
 ## GitHub operating model
 

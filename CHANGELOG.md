@@ -1,6 +1,31 @@
 # Changelog
 
-## Unreleased
+## 0.4.0 (2026-12-25)
+
+### Migration from 0.3.0
+
+Most engines need no change. Before upgrading, check these:
+
+- **Key overrides:** spell every `pk_overrides` column as the linked catalog does.
+  Case may differ. Autoload now raises `InvalidRequestError` for an unknown column,
+  where 0.3.0 silently shortened the key.
+- **Settings in two places:** if an engine sets `linked_server`, `database` or
+  `schema` in both the URL and `connect_args`, `connect_args` now wins. 0.3.0 used
+  the URL. The engine could therefore read from a different linked database.
+- **Incomplete settings:** a linked setting without both `linked_server` and
+  `database` now raises `ValueError` at the first connection.
+- **Warnings as errors:** unknown column types and view text of 4,000 characters now
+  emit `SAWarning`. Ignore those two if your tests or jobs turn warnings into errors.
+- **Private names:** `engine.dialect._pk_overrides` keeps the configured spelling
+  of its keys. Code that looks up lowercase keys may miss them.
+
+To roll back, pin `linked-sqlserver-dialect==0.3.0`. The package stores nothing, so
+no data needs converting. Check the settings above again, because 0.3.0 ignores
+`connect_args` if the URL sets a target.
+
+Still unsupported: foreign keys, indexes, unique and check constraints, identity and
+computed column markers, and collation. No external user has tested this version. See
+[the pilot report](docs/pilot.md).
 
 ### Added
 
@@ -52,6 +77,11 @@
   `pk_overrides` entries without a table or columns, `pk_overrides` values in
   `connect_args` that are not a dict or string (even if empty, such as `[]`), and
   values that a `do_connect` listener changes after the first connection.
+
+### Verification
+
+- CI also tests SQLAlchemy 2.0.0, the oldest supported version, and a linked login
+  that is denied access to metadata.
 
 ## 0.3.0 (2026-12-24)
 
