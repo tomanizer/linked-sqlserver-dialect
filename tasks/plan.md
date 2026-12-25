@@ -25,10 +25,10 @@ Work is tracked in the
 [0.4.0 milestone](https://github.com/tomanizer/linked-sqlserver-dialect/milestone/1).
 Items 1 to 5 are merged, and filtered lookups are batched
 ([#51](https://github.com/tomanizer/linked-sqlserver-dialect/issues/51)). Item 6 has a
-[feasibility report](../docs/constraint-feasibility.md) and no implementation. The
-0.4.0 candidate is tracked in
-[#57](https://github.com/tomanizer/linked-sqlserver-dialect/issues/57). Check PyPI and
-GitHub releases to see whether it has been published.
+[feasibility report](../docs/constraint-feasibility.md) and no implementation.
+[Version 0.4.0](https://github.com/tomanizer/linked-sqlserver-dialect/releases/tag/v0.4.0)
+was published on 2026-12-25 from commit `ead3dc4`
+([#57](https://github.com/tomanizer/linked-sqlserver-dialect/issues/57)).
 
 1. **Complete keys** ([#39](https://github.com/tomanizer/linked-sqlserver-dialect/issues/39)).
    An override must never leave a partial key or change through a returned result.
@@ -54,12 +54,13 @@ Changes to `linked_sqlserver_dialect/base.py` run one at a time.
 
 ## Open maintainer decisions
 
-- Approve or reject the exact 0.4.0 commit and files.
-- Find a consenting pilot user. No real consumer has tested 0.3.0 or 0.4.0.
-- Accept or change the proposal on foreign keys and indexes in
+- Whether to add unique constraints for direct Inspector calls. Foreign keys and
+  indexes stay out for now, see
   [ADR 0005](../.governance/decisions/0005-linked-constraints.md).
-- Decide on Trusted Publishing, a protected environment and required checks
-  ([#56](https://github.com/tomanizer/linked-sqlserver-dialect/issues/56)).
+
+The maintainer approved Trusted Publishing and required checks on 2026-12-25. Setup
+is tracked in [#56](https://github.com/tomanizer/linked-sqlserver-dialect/issues/56).
+No pilot results from a real consumer have been recorded for 0.3.0 or 0.4.0.
 
 ## GitHub operating model
 
