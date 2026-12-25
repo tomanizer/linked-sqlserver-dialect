@@ -19,8 +19,8 @@ reported results but could not stop a merge.
   version and the commit is on `main` with a successful CI run.
 - Build once, in a job that cannot publish. The publishing job has no checkout. It
   only downloads those files and uploads them with the default attestations.
-- Protect the `pypi` environment: the maintainer must approve each run, and only `v*`
-  tags can use it. Approval covers the commit and hashes in the run summary.
+- Protect the `pypi` environment: the maintainer must approve each run, administrators
+  cannot bypass that, and only `v*` tags can use it. Approval covers the commit and hashes in the run summary.
 - Require the CI test and integration jobs and `review-record` on `main` through a
   ruleset with no bypass.
 
@@ -33,8 +33,9 @@ A merged change cannot publish without a tag and an approval. The approver and t
 person who pushes the tag can be the same account, so approval confirms intent and is
 not a second opinion. `review-record` still cannot tell who wrote a review.
 
-The tag now exists before the files are approved. A rejected or failed build leaves a
-tag that must not be moved, so the next attempt needs a new version.
+The tag now exists before the files are approved, and it must not be moved. Rejected
+files, or a failure that needs a source change, need a new version. If the build failed
+because CI had not finished or a download broke, rerun the same workflow run.
 
 Renaming a CI job or changing its matrix blocks merges until the ruleset names the
 new checks. Changing the workflow filename or environment name breaks publishing

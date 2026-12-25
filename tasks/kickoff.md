@@ -52,7 +52,8 @@ the issue and main CI before dispatching dependent work.
   consumer lock, and independent review evidence. Confirm the tag and version
   are unused. If main changed, reconcile the difference before going on.
 - Only an authorised release manager may push the annotated `v*` tag, and only
-  after the maintainer approves the commit. The tag starts the
+  after the maintainer approves the commit and its CI run on `main` has passed.
+  The tag starts the
   [release workflow](../.github/workflows/release.yml), which builds the files
   to publish and lists their hashes in the run summary.
 - Before approving the `pypi` environment, download the run's `packages` artifact,
