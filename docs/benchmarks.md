@@ -6,89 +6,87 @@ Inspector call** for both 10 and 100 tables in the sandbox. Before
 same calls took 11 and 101 statements respectively. Each call still discovers
 objects first, then reads metadata in one batch for the selected schema.
 
-Filtered calls are slower than they need to be. Each name takes two statements,
-so filtering to 100 names takes 200. A prototype in the benchmark script needs
-two for up to 100 names that match exactly, and returned the same results. See
+A filter of up to 100 names also takes two statements since
+[#51](https://github.com/tomanizer/linked-sqlserver-dialect/issues/51), if the names
+match exactly. It took two for each name before. See
 [Filtered lookups](#filtered-lookups). A recognized permission denial on a batch
-key query triggers individual lookups, outside these counts.
+query triggers individual lookups, outside these counts.
 
 ## Local results
 
 Both SQLAlchemy versions issued the same number of statements per call. Times
-are median milliseconds over three runs on Python 3.12.9, pyodbc 5.5.0,
-Microsoft ODBC Driver 18 and SQL Server 16.0.4335.5.
+are median milliseconds over ten runs on Python 3.12.9, pyodbc 5.5.0,
+Microsoft ODBC Driver 18 and SQL Server 2022 CU28.
 
-The machine was busy with other work: the load average was 11 to 13 on four
-cores. Every case ran once per round, so the load affected all of them. Compare
+The machine was busy with other work: the one-minute load average was 30 to 35 on
+four cores. Every case ran once per round, so the load affected all of them. Compare
 rows with each other and do not treat the times as expected latency.
 
 | Tables in schema | Inspector call | Statements | 2.0.59 ms | 2.1.10 ms |
 | ---: | --- | ---: | ---: | ---: |
-| 10 | get_table_names | 1 | 18 | 23 |
-| 10 | get_multi_columns | 2 | 64 | 76 |
-| 10 | get_multi_pk_constraint | 2 | 41 | 40 |
-| 100 | get_table_names | 1 | 21 | 18 |
-| 100 | get_multi_columns | 2 | 86 | 91 |
-| 100 | get_multi_pk_constraint | 2 | 72 | 95 |
+| 10 | get_table_names | 1 | 37 | 34 |
+| 10 | get_multi_columns | 2 | 108 | 113 |
+| 10 | get_multi_pk_constraint | 2 | 80 | 68 |
+| 100 | get_table_names | 1 | 34 | 26 |
+| 100 | get_multi_columns | 2 | 197 | 120 |
+| 100 | get_multi_pk_constraint | 2 | 188 | 102 |
 
 ## Filtered lookups
 
-Filters on the 100-table schema. "Current" is the Inspector and "batched" is the
-prototype:
+Filters on the 100-table schema, before and after #51. "10 of 10" uses the 10-table
+schema. The old code ran three rounds at a load average of 12 to 19 and the new code
+ran ten at 30 to 35, so the times probably understate the gain:
 
-| Call | Names | Current statements | Batched statements | Current ms (2.0.59 / 2.1.10) | Batched ms (2.0.59 / 2.1.10) |
+| Call | Names | Statements before | Statements after | Before ms (2.0.59 / 2.1.10) | After ms (2.0.59 / 2.1.10) |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| get_multi_columns | 1 | 2 | 2 | 26 / 33 | 28 / 32 |
-| get_multi_columns | 2 | 4 | 2 | 53 / 54 | 28 / 28 |
-| get_multi_columns | 5 | 10 | 2 | 129 / 153 | 29 / 34 |
-| get_multi_columns | 10 | 20 | 2 | 261 / 288 | 31 / 32 |
-| get_multi_columns | 25 | 50 | 2 | 666 / 772 | 32 / 34 |
-| get_multi_columns | 100 | 200 | 2 | 2690 / 2976 | 63 / 56 |
-| get_multi_pk_constraint | 1 | 2 | 2 | 38 / 41 | 35 / 40 |
-| get_multi_pk_constraint | 2 | 4 | 2 | 71 / 74 | 49 / 54 |
-| get_multi_pk_constraint | 5 | 10 | 2 | 192 / 229 | 47 / 80 |
-| get_multi_pk_constraint | 10 | 20 | 2 | 395 / 411 | 51 / 64 |
-| get_multi_pk_constraint | 25 | 50 | 2 | 940 / 1093 | 59 / 53 |
-| get_multi_pk_constraint | 100 | 200 | 2 | 3908 / 4477 | 69 / 80 |
+| get_multi_columns | 1 | 2 | 2 | 35 / 26 | 42 / 37 |
+| get_multi_columns | 2 | 4 | 2 | 77 / 57 | 40 / 36 |
+| get_multi_columns | 5 | 10 | 2 | 187 / 139 | 40 / 34 |
+| get_multi_columns | 10 | 20 | 2 | 368 / 274 | 40 / 43 |
+| get_multi_columns | 25 | 50 | 2 | 777 / 834 | 77 / 46 |
+| get_multi_columns | 100 | 200 | 2 | 2987 / 3131 | 120 / 100 |
+| get_multi_pk_constraint | 1 | 2 | 2 | 37 / 40 | 56 / 56 |
+| get_multi_pk_constraint | 2 | 4 | 2 | 85 / 75 | 95 / 78 |
+| get_multi_pk_constraint | 5 | 10 | 2 | 214 / 215 | 140 / 88 |
+| get_multi_pk_constraint | 10 | 20 | 2 | 475 / 435 | 84 / 98 |
+| get_multi_pk_constraint | 25 | 50 | 2 | 1111 / 1388 | 127 / 93 |
+| get_multi_pk_constraint | 100 | 200 | 2 | 4338 / 5412 | 176 / 106 |
+| MetaData.reflect | 10 of 10 | 41 | 5 | 685 / 797 | 171 / 132 |
+| MetaData.reflect | 25 of 100 | 101 | 5 | 1912 / 1951 | 263 / 206 |
 
-`MetaData.reflect()` has the same cost, because SQLAlchemy passes its selection
-to both calls as a filter. Reflecting 10 tables took 41 statements and about
-0.7 seconds. Selecting 25 of 100 took 101 statements and about 1.8 seconds.
+SQLAlchemy passes a `MetaData.reflect()` selection to both calls as a filter, so it
+gains the same way. These counts come from simulated catalogs and were the same on
+SQLAlchemy 2.0.0, 2.0.59 and 2.1.10:
 
-### Decision
+| Selection | Statements before | Statements after |
+| --- | ---: | ---: |
+| 1 of 100 | 5 | 5 |
+| 25 of 100 | 101 | 5 |
+| 100 of 100 | 401 | 5 |
+| 101 of 320 | 405 | 9 |
+| 200 of 320, where SQLAlchemy drops the filter | 5 | 5 |
 
-Batch filtered lookups in the dialect. For names that match exactly, one costs
-the same as today and two or more cost less. The change is tracked in
-[#51](https://github.com/tomanizer/linked-sqlserver-dialect/issues/51).
+### Which names are batched
 
-The safe rule, as the prototype applies it:
-
-- Look up a single name exactly as today.
-- For more, discover the tables with bound names in an `IN` list, at most 100 at
-  a time, in the effective schema. That includes a configured default schema.
-- If the matches span more than one schema, use targeted lookups for every name.
-  Names that collide then raise the ambiguity error.
-- Otherwise read metadata for that one schema only. Without this, a view that
-  shares a table's name in another schema would add its columns to the table.
-- Use a batched row only if discovery returned exactly the requested spelling and
-  no other spelling of it. Only the server knows its collation, so every other
-  name, including a missing one, gets today's targeted lookup.
-- Permission denials must fall back to individual lookups, as unfiltered key
-  calls do now. The prototype does not cover denials or key overrides.
+Names are bound in an `IN` list, at most 100 per statement. A name shares the batch
+if discovery found exactly that spelling, all matches are in one schema, and the
+server counts no other name that it treats as equal. Every other name gets the same
+lookups as before, so results, ambiguity errors and warnings do not change.
+[ADR 0010](../.governance/decisions/0010-filtered-batches.md) explains the rule.
 
 The discovery is extra work when names do not match exactly. Each chunk of names
-can then cost one statement more than today:
+can then cost one statement more than before:
 
-| Filter | Current statements | Batched statements |
+| Filter | Statements before | Statements after |
 | --- | ---: | ---: |
 | Two names in another case | 4 | 5 |
 | Two missing names | 2 | 3 |
 | Two exact names in different schemas, no schema given | 4 | 5 |
 
-The script requires the prototype and the Inspector to agree on names that
-differ in case, duplicates, missing names, and names found in two schemas.
-Offline tests also cover a view that shares a name, a catalog with two spellings
-and a default schema.
+The script requires a filter to agree with single-name lookups on names that differ
+in case, duplicates, missing names, and names found in two schemas. Offline tests
+compare both paths on generated catalogs with similar spellings, views, denials
+and key overrides.
 
 Chunks of 100 stay well below SQL Server's limit of 2,100 parameters. In a
 separate manual check, one list of 2,000 names took 6.6 seconds, 2,090 took 12.4

@@ -44,11 +44,12 @@ def linked(monkeypatch, request):
             calls.append(sql)
             assert "[LS].[Remote].[INFORMATION_SCHEMA]." in sql
             wanted = params.get("table_name", params.get("object_name"))
+            wanted = params.get("names", wanted and [wanted])
             found = [
                 (owner, name, *value)
                 for (owner, name), value in tables.items()
                 if owner == params.get("schema", owner)
-                and (wanted is None or fold(name) == fold(wanted))
+                and (wanted is None or fold(name) in map(fold, wanted))
             ]
             if ".[COLUMNS]" in sql:
                 return FakeResult(mappings=[dict(
@@ -67,6 +68,12 @@ def linked(monkeypatch, request):
                 return FakeResult(rows=[(name,) for _, name, *_ in found])
             if sql.startswith("SELECT TOP (2) TABLE_SCHEMA "):
                 return FakeResult(rows=[(owner,) for owner, *_ in found])
+            if "COUNT(*) OVER (PARTITION BY TABLE_SCHEMA, TABLE_NAME)" in sql:
+                groups = [(owner, fold(name)) for owner, name, *_ in found]
+                return FakeResult(rows=[
+                    (owner, name, "BASE TABLE", groups.count((owner, fold(name))))
+                    for owner, name, *_ in found
+                ])
             assert sql.startswith("SELECT TABLE_SCHEMA, TABLE_NAME ")
             return FakeResult(rows=[(owner, name) for owner, name, *_ in found])
 

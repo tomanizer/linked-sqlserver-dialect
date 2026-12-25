@@ -27,10 +27,15 @@ follow the same linked paths for the supported calls.
 - Bulk result keys keep the schema passed to Inspector, including `None`.
   The lookup uses the explicit schema, then the configured default. Without
   either, duplicate names among matching objects raise `InvalidRequestError`.
-- Each distinct filtered name gets a bound linked `TABLES` lookup, so SQL
-  Server matches names using its collation and Inspector keeps the caller's
-  spelling. Each match uses a targeted metadata read unless its key is
-  overridden. Large filters can therefore incur many round trips.
+- A filter of one name gets a bound linked `TABLES` lookup, so SQL Server
+  matches the name using its collation and Inspector keeps the caller's
+  spelling. A match uses a targeted metadata read unless its key is overridden.
+- Two or more distinct names are discovered together, at most 100 per
+  statement. Names found with exactly the requested spelling, in one schema,
+  and with no other spelling that the server treats as equal share one metadata
+  read per chunk. Every other name gets the lookups above, including missing
+  names. If the matches span schemas, or SQL Server denies a batched statement,
+  every name does. See [ADR 0010](../.governance/decisions/0010-filtered-batches.md).
 - An omitted or empty filter lists matching objects once. The next statement
   reads columns or keys for the effective schema, or across visible schemas
   when unqualified. Rows must match both the discovered schema and object.
@@ -57,7 +62,8 @@ names from the private `_get_reflection_info` hook. In a batched lookup the
 dialect excludes unselected names before checking for ambiguity. A duplicate
 selected name across schemas still requires an explicit schema. The recording
 fixture loads 101 selected tables in five statements, including inventory,
-column and primary key discovery and both metadata reads. Recheck filter
+column and primary key discovery and both metadata reads. A selection that
+SQLAlchemy does forward also takes five, up to 100 exact names in one schema. Recheck filter
 forwarding and statement counts when upgrading SQLAlchemy.
 
 ## Existence and DDL after [#15](https://github.com/tomanizer/linked-sqlserver-dialect/issues/15)

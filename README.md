@@ -115,8 +115,10 @@ result keys keep the requested schema, including `None` when omitted.
 See the [reflection matrix](https://github.com/tomanizer/linked-sqlserver-dialect/blob/main/docs/reflection-matrix.md) for filtering, round
 trips and the tested versions. The [sandbox benchmark](https://github.com/tomanizer/linked-sqlserver-dialect/blob/main/docs/benchmarks.md)
 measured two statements for all columns or all primary keys of 100 tables
-per call, compared with four for two filtered names. Specify a schema to
-limit the metadata read. Without one, a full lookup can span all visible schemas.
+per call, and also two for a filter of up to 100 names. To get this, use the exact
+catalog spelling and names from one schema. Other names are looked up one by one.
+Specify a schema to limit the metadata read. Without one, a full lookup can span
+all visible schemas.
 
 **Ordinary SQL and DDL execute on the host.** The table existence checks for
 `create_all(checkfirst=True)` and `drop_all(checkfirst=True)` use the host
@@ -142,7 +144,7 @@ Ordinary queries against a reflected table still execute on the host.
 
 | Metadata | What you get |
 | --- | --- |
-| Column defaults | `None` for **every** column if the linked login has SELECT but not VIEW DEFINITION. It looks the same as a column without a default |
+| Column defaults | `None` for **every** column if the linked login has SELECT but not VIEW DEFINITION. It looks the same as a column without a default. A default longer than 4,000 characters is cut off there **without a warning** |
 | Unknown types, such as `geography` and `hierarchyid` | `NullType`, with an `SAWarning` naming the type, column and object |
 | View text | At most the first 4,000 characters. An `SAWarning` says that text of that length may be cut off. A definition of exactly 4,000 characters warns too |
 | Identity columns | Not marked. See [the insert workaround](#insert-explicit-ids-on-the-host) |

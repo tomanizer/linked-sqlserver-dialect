@@ -7,7 +7,6 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.pool import StaticPool
 
 from linked_sqlserver_dialect import LinkedMSDialect_pyodbc
-from linked_sqlserver_dialect.base import LinkedServerConfig
 from scripts import benchmark_reflection as bench
 
 
@@ -28,8 +27,6 @@ def connection():
         ("dbo", "reflection_probe"): ["tenant_id", "id"],
         ("archive", "reflection_probe"): ["id"],
         ("dbo", "example_table"): [],
-        ("dbo", "Twin"): ["id"],
-        ("dbo", "twin"): ["tenant_id"],
     }
     # A view can share a table's name in another schema.
     views = {("archive", "item_001"), ("archive", "example_table")}
@@ -49,9 +46,14 @@ def connection():
             if (schemas is None or owner in schemas) and (names is None or name.lower() in names)
             and (kinds is None or ("view" if (owner, name) in views else "base table") in kinds)
         ]
-        fields = re.findall(r"(?:\w+\.)?(\w+)(?:,|$)", sql.split(" FROM ")[0].removeprefix("SELECT "))
+        # Names never collide here, so every group of equal spellings has one member.
+        selected = re.sub(r"COUNT\(\*\) OVER \(.*\) AS ", "", sql.split(" FROM ")[0])
+        fields = re.findall(r"(?:\w+\.)?(\w+)(?:,|$)", selected.removeprefix("SELECT "))
         if ".[TABLES]" in sql:
-            rows = [dict(TABLE_SCHEMA=owner, TABLE_NAME=name) for owner, name, _ in matches]
+            rows = [dict(
+                TABLE_SCHEMA=owner, TABLE_NAME=name, SPELLINGS=1,
+                TABLE_TYPE="VIEW" if (owner, name) in views else "BASE TABLE",
+            ) for owner, name, _ in matches]
         elif ".[COLUMNS]" in sql:
             rows = [dict.fromkeys(fields) | dict(
                 TABLE_SCHEMA=owner, TABLE_NAME=name, DATA_TYPE="int",
@@ -86,65 +88,22 @@ def test_public_inspector_counts(monkeypatch, connection):
     monkeypatch.setattr(bench, "SIZES", (4,))
     monkeypatch.setattr(bench, "FILTERS", (1, 4, 5))
     rows = bench.benchmark(connection, 2)
-    bulk = [("all", 4, 2), ("filter", 1, 2), ("batched", 1, 2), ("filter", 4, 8), ("batched", 4, 2)]
+    bulk = [("all", 4, 2), ("filter", 1, 2), ("filter", 4, 2)]
     # MetaData lists names, then sends them to both bulk methods as a filter.
-    assert [row[2:5] for row in rows] == [("all", 4, 1), *bulk, *bulk, ("only", 4, 1 + 8 + 8)]
+    assert [row[2:5] for row in rows] == [("all", 4, 1), *bulk, *bulk, ("only", 4, 1 + 2 + 2)]
 
 
-def test_candidate_matching(connection):
+def test_matching_rejects_a_different_filter(monkeypatch, connection):
     bench.check_matching(connection)
+    call = bench.call
 
+    def lossy(connection, schema, method, mode, names):
+        result = call(connection, schema, method, mode, names)
+        return result if len(names) < 2 else dict(list(result.items())[1:])
 
-@pytest.mark.parametrize("names,statements", [
-    (["item_001", "item_002"], 2),
-    (["item_001", "missing"], 3),  # One targeted lookup confirms the missing name.
-    (["item_001"], 2),  # One name keeps the targeted pair.
-    (["ITEM_001"], 2),
-    (["missing"], 1),
-    (["ITEM_001", "ITEM_002"], 5),  # Discovery finds no exact match, then two pairs.
-])
-def test_candidate_fallback_cost(connection, names, statements):
-    seen = []
-    sa.event.listen(connection, "before_cursor_execute", lambda *args: seen.append(args[2]))
-    result = bench.batched(connection, "get_multi_columns", "bench_4", names)
-    assert set(result) == {("bench_4", name) for name in names if name != "missing"}
-    assert len(seen) == statements
-
-
-@pytest.mark.parametrize("method", ["get_multi_columns", "get_multi_pk_constraint"])
-@pytest.mark.parametrize("schema,names", [
-    (None, ["item_001", "item_002"]),  # A view in another schema shares a name.
-    (None, ["example_table", "item_002"]),  # The matches span schemas.
-    ("dbo", ["twin", "example_table"]),  # The catalog holds two spellings.
-    ("dbo", ["twin", "Twin", "example_table"]),
-])
-def test_candidate_equals_inspector(connection, method, schema, names):
-    def outcome(mode):
-        try:
-            return bench.call(connection, schema, method, mode, names)
-        except sa.exc.InvalidRequestError as error:
-            return str(error)
-
-    assert repr(outcome("batched")) == repr(outcome("filter"))
-
-
-def test_candidate_uses_the_default_schema(connection):
-    connection.dialect._linked_cfg = LinkedServerConfig("LS_REMOTE", "RemoteDb", "dbo")
-    names = ["item_001", "item_002"]  # Only in another schema.
-    for method in ("get_multi_columns", "get_multi_pk_constraint"):
-        result = bench.batched(connection, method, None, names)
-        assert repr(result) == repr(bench.call(connection, None, method, "filter", names))
-        assert result == {}
-
-
-def test_candidate_chunks(monkeypatch, connection):
-    monkeypatch.setattr(bench, "CHUNK", 3)
-    seen = []
-    sa.event.listen(connection, "before_cursor_execute", lambda *args: seen.append(args[2]))
-    names = [f"item_{i:03}" for i in range(1, 5)]
-    result = bench.batched(connection, "get_multi_pk_constraint", "bench_4", names)
-    bench.validate("bench_4", "get_multi_pk_constraint", names, result)
-    assert len(seen) == 4
+    monkeypatch.setattr(bench, "call", lossy)
+    with pytest.raises(bench.BenchmarkError, match="differ"):
+        bench.check_matching(connection)
 
 
 @pytest.mark.parametrize("sql", [
