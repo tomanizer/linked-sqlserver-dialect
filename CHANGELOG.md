@@ -41,6 +41,11 @@
 
 ### Changed
 
+- `get_multi_columns()` and `get_multi_pk_constraint()` with `filter_names`, and
+  `MetaData.reflect()` selections, take two statements for each 100 exact names in
+  one schema instead of two for each name. Results, errors and warnings are the
+  same. Names in another case, missing names and names that span schemas still
+  need their own lookups, plus at most one statement for each 100 names.
 - Settings that were silently ignored or garbled now raise. This covers linked
   settings without both `linked_server` and `database` (at the first connection,
   even for ordinary SQL), repeated URL parameters, names that are not strings,

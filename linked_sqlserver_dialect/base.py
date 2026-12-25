@@ -9,7 +9,7 @@ from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from sqlalchemy import text
+from sqlalchemy import bindparam, text
 from sqlalchemy.dialects.mssql.pyodbc import MSDialect_pyodbc
 from sqlalchemy.engine import Connection
 from sqlalchemy.engine.reflection import Inspector, ObjectKind, ObjectScope
@@ -30,6 +30,7 @@ _MISSING_TARGET = (
     "With a custom creator or pool, use the URL."
 )
 _NAME_SETTINGS = ("linked_server", "database", "schema")
+_BATCH_SIZE = 100  # Names per statement. SQL Server allows 2,100 parameters.
 _VIEW_DEFINITION_LIMIT = 4000  # INFORMATION_SCHEMA.VIEWS converts to nvarchar(4000).
 
 
@@ -117,6 +118,12 @@ def _info_schema_4part(cfg: LinkedServerConfig, view: str) -> str:
     source = f"{_bracket(cfg.linked_server)}.{_bracket(cfg.database)}.[INFORMATION_SCHEMA].{_bracket(view)}"
     # Callers pass this to text(), which would read ":name" as a bound parameter.
     return source.replace(":", r"\:")
+
+
+def _metadata_query(sql: str, names: Sequence[str] | None):
+    """Prepare SQL that may contain ``IN :names``, a list of bound names."""
+    stmt = text(sql)
+    return stmt.bindparams(bindparam("names", expanding=True)) if names else stmt
 
 
 def _metadata_permission_denied(error: DBAPIError) -> bool:
@@ -392,9 +399,16 @@ class LinkedMSDialect(MSDialect_pyodbc):
         filter_names: Sequence[str] | None = None,
         kind: ObjectKind = ObjectKind.TABLE,
         scope: ObjectScope = ObjectScope.DEFAULT,
+        *,
+        exact: dict[str, str] | None = None,
         **kw: Any,
     ) -> dict[str, str]:
-        """Map visible linked object names to their resolved schema."""
+        """
+        Map visible linked object names to their resolved schema.
+
+        Pass ``exact`` to discover several filtered names together. It receives
+        those that a batched read can load.
+        """
         selection = kw.get("_linked_selection") if kw.get("_linked_autoload") is _AUTOLOAD else None
         # An empty MetaData selection means nothing to load. A direct Inspector
         # call with an empty filter retains its unfiltered semantics.
@@ -424,11 +438,19 @@ class LinkedMSDialect(MSDialect_pyodbc):
             sql += " AND TABLE_NAME = :object_name"
         stmt = text(sql)
         objects = {}
-        names = dict.fromkeys(filter_names) if filter_names else [None]
+        names = list(dict.fromkeys(filter_names)) if filter_names else [None]
+        if exact is not None and len(names) > 1:
+            exact.update(
+                self._exact_matches(connection, effective, names, params.get("object_type"))
+            )
         for requested in names:
-            if requested is not None:
-                params["object_name"] = requested
-            for owner, name in connection.execute(stmt, params).all():
+            if exact and requested in exact:
+                rows = [(exact[requested], requested)]
+            else:
+                if requested is not None:
+                    params["object_name"] = requested
+                rows = connection.execute(stmt, params).all()
+            for owner, name in rows:
                 key = requested if requested is not None else name
                 if selection is not None and key not in selection:
                     continue
@@ -439,67 +461,133 @@ class LinkedMSDialect(MSDialect_pyodbc):
                 objects[key] = owner
         return objects
 
+    def _exact_matches(
+        self,
+        connection: Connection,
+        schema: str | None,
+        names: Sequence[str],
+        object_type: str | None,
+    ) -> dict[str, str]:
+        """
+        Map the names that a batched read can load to their one schema.
+
+        Every other name needs a targeted lookup. Only the server knows which
+        spellings it treats as equal, so it counts them: PARTITION BY compares
+        names as the targeted lookups do. A name qualifies if it is the only
+        member of its group. The count includes objects of other kinds, because
+        COLUMNS does not tell a table from a view.
+        """
+        source = _info_schema_4part(self._require_cfg(), "TABLES")
+        sql = (
+            "SELECT TABLE_SCHEMA, TABLE_NAME, TABLE_TYPE, "
+            "COUNT(*) OVER (PARTITION BY TABLE_SCHEMA, TABLE_NAME) AS SPELLINGS "
+            f"FROM {source} WHERE TABLE_NAME IN :names"
+        )
+        params = {}
+        if schema is not None:
+            sql += " AND TABLE_SCHEMA = :schema"
+            params["schema"] = schema
+        stmt = _metadata_query(sql, names)
+        owners = set()
+        exact = {}
+        try:
+            for start in range(0, len(names), _BATCH_SIZE):
+                chunk = names[start:start + _BATCH_SIZE]
+                for owner, name, kind, spellings in connection.execute(
+                    stmt, {"names": chunk, **params}
+                ).all():
+                    if object_type in (None, kind):
+                        owners.add(owner)
+                        if spellings == 1 and name in chunk:
+                            exact[name] = owner
+        except DBAPIError as error:
+            if not _metadata_permission_denied(error):
+                raise
+            return {}  # Targeted lookups decide what a denial means.
+        # A name found in two schemas must raise, which targeted lookups do.
+        return exact if len(owners) == 1 else {}
+
+    def _multi_objects(
+        self, connection: Connection, schema: str | None, **kw: Any
+    ) -> tuple[dict[str, str], dict[str, str]]:
+        """Return all requested objects, then those to read together."""
+        exact: dict[str, str] = {}
+        objects = self._linked_objects(connection, schema, exact=exact, **kw)
+        if kw.get("filter_names"):
+            return objects, exact
+        return objects, objects if len(objects) > 1 else {}
+
+    def _batch_rows(
+        self, read, connection: Connection, schema: str | None, batch: Mapping[str, str], **kw: Any
+    ) -> Iterator[Any]:
+        """Read metadata for several objects. Callers must drop rows of any others."""
+        if not kw.get("filter_names"):
+            if batch:
+                yield from read(connection, self._effective_schema(schema))
+            return
+        names = list(batch)
+        for start in range(0, len(names), _BATCH_SIZE):
+            chunk = names[start:start + _BATCH_SIZE]
+            # Exact matches share one schema.
+            yield from read(connection, batch[chunk[0]], names=chunk)
+
     def get_multi_columns(
         self, connection: Connection, schema: str | None = None, **kw: Any
     ) -> Iterator[tuple[tuple[str | None, str], list[dict[str, Any]]]]:
-        objects = self._linked_objects(connection, schema, **kw)
-        # Filtered keys can differ from the catalog spelling under SQL Server
-        # collation. Keep those reads targeted, including single-table autoload.
-        if kw.get("filter_names") or len(objects) < 2:
-            for name, owner in objects.items():
-                columns = self.get_columns(connection, name, schema=owner)
-                if columns:
-                    yield (schema, name), columns
-            return
-
+        objects, batch = self._multi_objects(connection, schema, **kw)
         grouped = defaultdict(list)
-        for row in self._column_rows(connection, self._effective_schema(schema)):
-            name = row["TABLE_NAME"]
-            if objects.get(name) == row["TABLE_SCHEMA"]:
-                grouped[name].append(row)
-        for name in objects:
-            if name in grouped:
-                columns = self._columns_from_rows(grouped[name], objects[name], name)
+        try:
+            for row in self._batch_rows(self._column_rows, connection, schema, batch, **kw):
+                name = row["TABLE_NAME"]
+                if batch.get(name) == row["TABLE_SCHEMA"]:
+                    grouped[name].append(row)
+        except DBAPIError as error:
+            if not kw.get("filter_names") or not _metadata_permission_denied(error):
+                raise
+            batch = {}
+        for name, owner in objects.items():
+            if name in batch:
+                columns = self._columns_from_rows(grouped[name], owner, name)
+            else:
+                columns = self.get_columns(connection, name, schema=owner)
+            if columns:
                 yield (schema, name), columns
 
     def get_multi_pk_constraint(
         self, connection: Connection, schema: str | None = None, **kw: Any
     ) -> Iterator[tuple[tuple[str | None, str], dict[str, Any]]]:
         try:
-            objects = self._linked_objects(connection, schema, **kw)
+            objects, batch = self._multi_objects(connection, schema, **kw)
         except DBAPIError as error:
             if not _metadata_permission_denied(error):
                 raise
             return
-        if not kw.get("filter_names") and len(objects) > 1:
-            overrides = {
-                name: self._pk_override(owner, name, objects) for name, owner in objects.items()
-            }
-            grouped = defaultdict(list)
-            try:
-                if not all(overrides.values()):
-                    rows = self._pk_rows(connection, self._effective_schema(schema))
-                    for owner, name, column, constraint in rows:
-                        if objects.get(name) == owner:
-                            grouped[name].append((column, constraint))
-            except DBAPIError as error:
-                if not _metadata_permission_denied(error):
-                    raise
-                # Retry individually below so one denial cannot hide other keys.
-            else:
-                for name in objects:
-                    key = overrides[name] or self._pk_from_rows(grouped[name])
-                    yield (schema, name), key
-                return
 
         # Names chosen by a direct caller can be several spellings of one table.
         # Only names from the catalog show that two tables differ in case.
         from_catalog = not kw.get("filter_names") or kw.get("_linked_selection") is not None
         visible = objects if from_catalog else {}
+        overrides = {name: self._pk_override(owner, name, visible) for name, owner in batch.items()}
+        unkeyed = {name: owner for name, owner in batch.items() if not overrides[name]}
+        grouped = defaultdict(list)
+        try:
+            for owner, name, column, constraint in self._batch_rows(
+                self._pk_rows, connection, schema, unkeyed, **kw
+            ):
+                if unkeyed.get(name) == owner:
+                    grouped[name].append((column, constraint))
+        except DBAPIError as error:
+            if not _metadata_permission_denied(error):
+                raise
+            batch = {}  # Read keys one by one, so that one denial cannot hide others.
         for name, owner in objects.items():
-            yield (schema, name), self.get_pk_constraint(
-                connection, name, schema=owner, _linked_visible=visible
-            )
+            if name in batch:
+                key = overrides[name] or self._pk_from_rows(grouped[name])
+            else:
+                key = self.get_pk_constraint(
+                    connection, name, schema=owner, _linked_visible=visible
+                )
+            yield (schema, name), key
 
     def get_table_names(
         self, connection: Connection, schema: str | None = None, **kw: Any
@@ -650,7 +738,11 @@ class LinkedMSDialect(MSDialect_pyodbc):
         return _OverrideKey(constrained_columns=list(best), name=None)
 
     def _pk_rows(
-        self, connection: Connection, schema: str | None, table_name: str | None = None
+        self,
+        connection: Connection,
+        schema: str | None,
+        table_name: str | None = None,
+        names: Sequence[str] | None = None,
     ):
         cfg = self._require_cfg()
         tc = _info_schema_4part(cfg, "TABLE_CONSTRAINTS")
@@ -670,11 +762,14 @@ class LinkedMSDialect(MSDialect_pyodbc):
         if table_name is not None:
             stmt += "  AND tc.TABLE_NAME = :table_name"
             params["table_name"] = table_name
+        if names:
+            stmt += " AND tc.TABLE_NAME IN :names"
+            params["names"] = names
         if schema is not None:
             stmt += " AND tc.TABLE_SCHEMA = :schema"
             params["schema"] = schema
         stmt += " ORDER BY kcu.ORDINAL_POSITION"
-        return connection.execute(text(stmt), params).all()
+        return connection.execute(_metadata_query(stmt, names), params).all()
 
     @staticmethod
     def _pk_from_rows(rows) -> dict[str, Any]:
@@ -702,7 +797,11 @@ class LinkedMSDialect(MSDialect_pyodbc):
         return self._columns_from_rows(rows, eff_schema, table_name)
 
     def _column_rows(
-        self, connection: Connection, schema: str | None, table_name: str | None = None
+        self,
+        connection: Connection,
+        schema: str | None,
+        table_name: str | None = None,
+        names: Sequence[str] | None = None,
     ):
         from_obj = _info_schema_4part(self._require_cfg(), "COLUMNS")
         identity = "TABLE_SCHEMA, TABLE_NAME, " if table_name is None else ""
@@ -717,12 +816,15 @@ class LinkedMSDialect(MSDialect_pyodbc):
         if table_name is not None:
             stmt += " WHERE TABLE_NAME = :table_name"
             params["table_name"] = table_name
+        if names:
+            stmt += " WHERE TABLE_NAME IN :names"
+            params["names"] = names
         if schema is not None:
-            stmt += " AND" if table_name is not None else " WHERE"
+            stmt += " AND" if params else " WHERE"
             stmt += " TABLE_SCHEMA = :schema"
             params["schema"] = schema
         stmt += " ORDER BY ORDINAL_POSITION"
-        return connection.execute(text(stmt), params).mappings().all()
+        return connection.execute(_metadata_query(stmt, names), params).mappings().all()
 
     def _columns_from_rows(self, rows, schema: str, table_name: str) -> list[dict[str, Any]]:
         cols: list[dict[str, Any]] = []

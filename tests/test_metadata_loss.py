@@ -35,14 +35,22 @@ class FakeCursor:
             self.host_sql.append(sql)
             return
         params = params[0] if len(params) == 1 and isinstance(params[0], (tuple, list)) else params
-        wanted = dict(zip(re.findall(r"(\w+) = \?", sql), params, strict=True))
-        fields = re.sub(r"TOP \(2\)|\w+\.", "", sql[len("SELECT "):sql.index(" FROM ")])
+        values = iter(params)
+        wanted = {
+            field: [next(values) for _ in marks.split(",")]
+            for field, marks in re.findall(r"(\w+) (?:=|IN) (\?|\([?, ]+\))", sql)
+        }
+        assert next(values, None) is None
+        fields = re.sub(
+            r"TOP \(2\)|COUNT\(\*\) OVER \(.*\) AS|\w+\.", "",
+            sql[len("SELECT "):sql.index(" FROM ")],
+        )
         fields = [field.strip() for field in fields.split(",")]
         self.description = [(field, None, None, None, None, None, None) for field in fields]
         self.rows = [
-            tuple(row.get(field) for field in fields)
+            tuple({"SPELLINGS": 1, **row}.get(field) for field in fields)  # Names never collide.
             for row in self.remote.get(source[1], [])
-            if all(row.get(field) == value for field, value in wanted.items())
+            if all(row.get(field) in values for field, values in wanted.items())
         ]
 
     def fetchall(self):

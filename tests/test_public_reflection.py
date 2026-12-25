@@ -47,6 +47,15 @@ def connection(monkeypatch, request):
                 (name,) for (owner, name), (object_kind, _) in remote.items()
                 if owner == params.get("schema", owner) and object_kind == kind
             ])
+        if "COUNT(*) OVER" in sql:  # Several filtered names. Those here never collide.
+            assert "TABLE_NAME IN" in sql and not any(name in sql for name in params["names"])
+            assert ("TABLE_SCHEMA = :schema" in sql) == ("schema" in params)
+            return FakeResult(rows=[
+                (owner, name, kind, 1)
+                for (owner, name), (kind, _) in remote.items()
+                if owner == params.get("schema", owner)
+                and name in map(str.lower, params["names"])
+            ])
         if ".[TABLES]" in sql:
             for field, param in [
                 ("TABLE_SCHEMA", "schema"), ("TABLE_NAME", "object_name"),
@@ -72,6 +81,7 @@ def connection(monkeypatch, request):
             for (owner, name), (kind, keys) in remote.items()
             if owner == params.get("schema", owner)
             and name == params.get("table_name", name).lower()
+            and name in params.get("names", [name])
         ]
         if ".[COLUMNS]" in sql:
             assert "ORDER BY ORDINAL_POSITION" in sql
