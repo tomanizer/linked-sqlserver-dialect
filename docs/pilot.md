@@ -1,6 +1,6 @@
-# Pilot of 0.3.0 and the 0.4.0 candidate
+# Pilot of 0.3.0 and 0.4.0
 
-**No real consumer has taken part yet.** These results come from an isolated
+**No results from a real consumer have been recorded yet.** These results come from an isolated
 simulation against two disposable SQL Server containers with synthetic data. Wider
 adoption should wait for feedback from at least one consenting user.
 

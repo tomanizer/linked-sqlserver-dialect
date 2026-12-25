@@ -2,8 +2,9 @@
 
 ## Status
 
-Proposed. Extending the public API is the maintainer's decision. No behaviour
-changes with this record.
+Accepted by the maintainer on 2026-12-25 for foreign keys and indexes: both stay
+out for now. Unique constraints are still a proposal. No behaviour changes with
+this record.
 
 ## Context
 
