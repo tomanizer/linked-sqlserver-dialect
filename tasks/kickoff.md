@@ -42,18 +42,25 @@ the issue and main CI before dispatching dependent work.
 - Finish the version, release notes and a dated changelog heading before
   freezing the commit. The source archive includes the changelog, so a date
   added after publication cannot reach it.
-- Freeze the exact commit and version. Build from a clean export into an
-  empty directory. Check the wheel and source archive with strict Twine,
-  verify their contents and record SHA-256 hashes and the CI run.
+- Freeze the exact commit and version. Build a trial from a clean export into an
+  empty directory. Check the wheel and source archive with strict Twine and
+  verify their contents. These trial files are never uploaded.
 - Install each distribution outside the checkout. Check dependency integrity,
   entry point loading and the live collision fixture on SQLAlchemy 2.0
   and 2.1. Record integration skips as blockers. Keep test credentials local.
 - Include migration notes, known limitations, rollback to the previous
   consumer lock, and independent review evidence. Confirm the tag and version
-  are unused. If main or the files changed, reconcile the difference and stop
-  promotion until the exact commit and files have approval. A rebuild needs
-  fresh approval. Never use a broad upload glob.
-- Only an authorised release manager may publish. Verify the annotated tag
-  target, compare public package hashes and test a fresh PyPI installation
-  before announcing the GitHub release. On partial upload inspect the index
-  first. Preserve published files and tags. Escalate any mismatch.
+  are unused. If main changed, reconcile the difference before going on.
+- Only an authorised release manager may push the annotated `v*` tag, and only
+  after the maintainer approves the commit. The tag starts the
+  [release workflow](../.github/workflows/release.yml), which builds the files
+  to publish and lists their hashes in the run summary.
+- Before approving the `pypi` environment, download the run's `packages` artifact,
+  compare its hashes with the summary and repeat the install and live checks on it.
+  Approval covers those files only. Rejecting them needs a new version. Never move
+  a tag.
+- Compare the public package hashes and test a fresh PyPI installation before
+  announcing the GitHub release. On partial upload inspect the index first.
+  Preserve published files and tags. Escalate any mismatch.
+
+[ADR 0012](../.governance/decisions/0012-trusted-publishing.md) explains the setup.
